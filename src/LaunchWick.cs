@@ -1242,7 +1242,7 @@ namespace LaunchWick
             { "materials", "material" }, { "layouts", "layout" }, { "components", "component" }, { "shaders", "shader" }, { "tests", "test" },
         };
 
-        class Change { public string Path, Kind; }
+        class Change { public string Repo, Path, Kind; }
 
         // The suggestion for the uncommitted files of these repos, or "" when nothing changed
         public static string For(IEnumerable<string> repos)
@@ -1259,7 +1259,7 @@ namespace LaunchWick
                     int arrow = path.IndexOf(" -> ", StringComparison.Ordinal);
                     if (arrow >= 0) path = path.Substring(arrow + 4);
                     string kind = code.Contains("?") || code.Contains("A") ? "added" : code.Contains("D") ? "removed" : code.Contains("R") ? "renamed" : "changed";
-                    files.Add(new Change { Path = path, Kind = kind });
+                    files.Add(new Change { Repo = r, Path = path, Kind = kind });
                 }
             }
             if (files.Count == 0) return "";
@@ -1341,6 +1341,50 @@ namespace LaunchWick
             return label;
         }
 
+        static readonly string[] notNames = { "if", "for", "foreach", "while", "switch", "catch", "return", "new", "function", "using", "lock", "typeof", "sizeof", "nameof", "else" };
+
+        // The functions, methods and classes an edit touched: the ones git names at the top of each changed block,
+        // and any defined in added or removed lines. Null when the file type gives git nothing to name.
+        static string Members(Change f)
+        {
+            string diff = Projects.Git(f.Repo, "diff -U0 HEAD -- \"" + f.Path + "\"");
+            if (string.IsNullOrEmpty(diff)) return null;
+            List<string> found = new List<string>();
+            Action<string> add = n => { if (!string.IsNullOrEmpty(n) && !notNames.Contains(n) && !found.Contains(n)) found.Add(n); };
+            Regex definition = new Regex("(?:function\\s+|class\\s+|interface\\s+|struct\\s+|enum\\s+|def\\s+)([A-Za-z_$][\\w$]*)|(?:public|private|protected|internal|static)[\\w\\s<>\\[\\],.?]*?\\s([A-Za-z_]\\w*)\\s*\\(|(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*(?:async\\s*)?(?:function|\\()");
+            // Per changed block: the names defined in its lines; when it defines none, the function git names in its header
+            string header = null;
+            bool defined = false;
+            Action closeBlock = () => { if (!defined && header != null) add(header); header = null; defined = false; };
+            foreach (string raw in diff.Split(new[] { '\n' }))
+            {
+                string line = raw.TrimEnd(new[] { '\r' });
+                if (line.StartsWith("@@"))
+                {
+                    closeBlock();
+                    int end = line.IndexOf("@@", 2, StringComparison.Ordinal);
+                    string text = end > 0 ? line.Substring(end + 2) : "";
+                    Match m = definition.Match(text);
+                    if (m.Success) header = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value;
+                    else
+                    {
+                        // A header like "renderTree(data) {": the last name before a bracket
+                        MatchCollection calls = Regex.Matches(text, "([A-Za-z_$][\\w$]*)\\s*\\(");
+                        if (calls.Count > 0) header = calls[calls.Count - 1].Groups[1].Value;
+                    }
+                    continue;
+                }
+                if ((line.StartsWith("+") || line.StartsWith("-")) && !line.StartsWith("+++") && !line.StartsWith("---"))
+                {
+                    Match m = definition.Match(line.Substring(1));
+                    if (m.Success) { add(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value); defined = true; }
+                }
+            }
+            closeBlock();
+            if (found.Count == 0) return null;
+            return found.Count > 3 ? string.Join(", ", found.Take(3)) + " and " + (found.Count - 3) + " more" : string.Join(", ", found);
+        }
+
         static string JoinList(List<string> names, int max)
         {
             if (names.Count > max) names = names.Take(max).Concat(new[] { (names.Count - max) + " more" }).ToList();
@@ -1350,6 +1394,9 @@ namespace LaunchWick
 
         static string JoinNames(List<Change> items)
         {
+            // One or two changed files: name the functions and classes the edit touched, from git's own diff
+            if (items.Count <= 2 && items.All(f => f.Kind == "changed"))
+                return JoinList(items.Select(f => { string m = Members(f); return m == null ? Label(f.Path) : Leaf(f.Path) + " (" + m + ")"; }).Distinct().ToList(), 2);
             List<string> names = items.Select(f => Label(f.Path)).Distinct().ToList();
             if (names.Count <= 3) return JoinList(names, 3);
             // Many files: name the folders they sit in instead ("drift, rules, window and tests")
