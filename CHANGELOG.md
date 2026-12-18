@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- The phone remote loads much faster: it reuses the panel's change counts and builds the rows in parallel, and shows the last list at once while the PC answers.
+
 ## 0.3.0
 
 - Phone remote: a phone page for your projects, reached through a Cloudflare Tunnel and signed in with Cloudflare Access. Off until you turn it on in Settings. Settings shows its status and a QR code for your phone.

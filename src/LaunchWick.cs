@@ -321,7 +321,7 @@ namespace LaunchWick
 
     static class Brand
     {
-        public const string Version = "0.3.0";
+        public const string Version = "0.3.1";
         public const string Author = "Antreas Kouloumis";
         public const string Site = "https://www.antreaskouloumis.com";
 
@@ -1773,7 +1773,7 @@ namespace LaunchWick
             if (state.Projects == null) state.Projects = FirstRunList();
             state.Projects = Tidy(state.Projects);
             BuildGrid();
-            Remote.Apply(state.Remote, state.RemoteTeam, state.RemoteAud, () => state.Projects);
+            Remote.Apply(state.Remote, state.RemoteTeam, state.RemoteAud, () => state.Projects, () => repoChanges);
 
             // Edits in the working tree are picked up every 30 seconds and whenever the panel gets focus
             dotTimer = new System.Windows.Forms.Timer { Interval = 30000 };
@@ -2798,7 +2798,7 @@ namespace LaunchWick
             state.RemoteTeam = Remote.TeamHost(teamBox.Text);
             state.RemoteAud = audBox.Text.Trim();
             state.RemoteUrl = PhoneUrl(urlBox.Text);
-            Remote.Apply(state.Remote, state.RemoteTeam, state.RemoteAud, () => state.Projects);
+            Remote.Apply(state.Remote, state.RemoteTeam, state.RemoteAud, () => state.Projects, () => repoChanges);
 
             string theme = (string)themeBox.SelectedItem;
             if (theme != state.Theme || rootChanged)
@@ -2851,6 +2851,15 @@ namespace LaunchWick
         public static string Status = "Off";
         static string team, aud;
         static Func<List<string>> layout;
+        // The panel keeps every repo's changes up to date for its dots; the phone reads the same numbers
+        static Func<Dictionary<string, Changes>> panelChanges;
+
+        static Changes ChangesFor(string repo)
+        {
+            Changes c;
+            try { Dictionary<string, Changes> d = panelChanges(); if (d != null && d.TryGetValue(repo, out c) && c != null) return c; } catch { }
+            return Projects.RepoChanges(repo);
+        }
         static readonly Dictionary<string, Job> jobs = new Dictionary<string, Job>();
         static Dictionary<string, RSAParameters> keys = new Dictionary<string, RSAParameters>();
         static DateTime keysAt = DateTime.MinValue;
@@ -2863,10 +2872,11 @@ namespace LaunchWick
         static readonly string[] batVerbs = { "Publish", "Deploy", "Commit", "Build", "Unveil" };
 
 
-        public static void Apply(bool on, string teamName, string audTag, Func<List<string>> projects)
+        public static void Apply(bool on, string teamName, string audTag, Func<List<string>> projects, Func<Dictionary<string, Changes>> known)
         {
             Stop();
             layout = projects;
+            panelChanges = known;
             team = TeamHost(teamName);
             aud = (audTag ?? "").Trim();
             if (!on) { Status = "Off"; return; }
@@ -3086,22 +3096,33 @@ namespace LaunchWick
         // The panel's projects, by section, with the dots and the actions a phone can run
         static object StateJson()
         {
-            List<object> groups = new List<object>();
-            Dictionary<string, object> group = null;
             List<string> list;
             try { list = new List<string>(layout()); } catch { list = new List<string>(); }
+            // Each project's row is built at the same time as the others, from the panel's numbers
+            List<KeyValuePair<string, string>> rows = new List<KeyValuePair<string, string>>();
             string kind = null;
             foreach (string p in list)
             {
-                if (p.StartsWith("#")) { kind = p.Substring(1); group = null; continue; }
-                if (!Directory.Exists(Path.Combine(Projects.Root, p))) continue;
-                if (group == null) { group = new Dictionary<string, object> { { "kind", kind }, { "projects", new List<object>() } }; groups.Add(group); }
-                List<ActionItem> actions = Projects.Actions(p, kind);
+                if (p.StartsWith("#")) { kind = p.Substring(1); continue; }
+                if (Directory.Exists(Path.Combine(Projects.Root, p))) rows.Add(new KeyValuePair<string, string>(p, kind));
+            }
+            object[] built = new object[rows.Count];
+            Parallel.For(0, rows.Count, new ParallelOptions { MaxDegreeOfParallelism = 6 }, i =>
+            {
+                string p = rows[i].Key;
+                List<ActionItem> actions = Projects.Actions(p, rows[i].Value);
                 List<object> acts = new List<object>();
-                for (int i = 0; i < actions.Count; i++)
-                    if (Allowed(actions[i])) acts.Add(new Dictionary<string, object> { { "id", i.ToString() }, { "verb", actions[i].Verb }, { "label", actions[i].Label }, { "kind", actions[i].Builtin ?? "bat" }, { "rank", Projects.VerbRank(actions[i].Verb) }, { "changes", ChangesOf(actions[i]) }, { "url", actions[i].Builtin == "link" ? actions[i].Repo : null } });
-                bool dirty = Projects.Repos(Path.Combine(Projects.Root, p)).Any(r => { Changes c = Projects.RepoChanges(r); return c.Files > 0 || c.Ahead > 0; });
-                ((List<object>)group["projects"]).Add(new Dictionary<string, object> { { "name", p }, { "dirty", dirty }, { "actions", acts } });
+                for (int j = 0; j < actions.Count; j++)
+                    if (Allowed(actions[j])) acts.Add(new Dictionary<string, object> { { "id", j.ToString() }, { "verb", actions[j].Verb }, { "label", actions[j].Label }, { "kind", actions[j].Builtin ?? "bat" }, { "rank", Projects.VerbRank(actions[j].Verb) }, { "changes", ChangesOf(actions[j]) }, { "url", actions[j].Builtin == "link" ? actions[j].Repo : null } });
+                bool dirty = Projects.Repos(Path.Combine(Projects.Root, p)).Any(r => { Changes c = ChangesFor(r); return c.Files > 0 || c.Ahead > 0; });
+                built[i] = new Dictionary<string, object> { { "name", p }, { "dirty", dirty }, { "actions", acts } };
+            });
+            List<object> groups = new List<object>();
+            Dictionary<string, object> group = null;
+            for (int i = 0; i < rows.Count; i++)
+            {
+                if (group == null || (string)group["kind"] != rows[i].Value) { group = new Dictionary<string, object> { { "kind", rows[i].Value }, { "projects", new List<object>() } }; groups.Add(group); }
+                ((List<object>)group["projects"]).Add(built[i]);
             }
             return new Dictionary<string, object> { { "groups", groups }, { "version", Brand.Version } };
         }
@@ -3112,7 +3133,7 @@ namespace LaunchWick
             if (a.Builtin != "commit" && a.Builtin != "commit-all") return null;
             List<string> repos = a.Builtin == "commit-all" ? Projects.Repos(a.Repo) : new List<string> { a.Repo };
             int files = 0, ahead = 0;
-            foreach (string r in repos) { Changes c = Projects.RepoChanges(r); files += c.Files; ahead += c.Ahead; }
+            foreach (string r in repos) { Changes c = ChangesFor(r); files += c.Files; ahead += c.Ahead; }
             return new Dictionary<string, object> { { "files", files }, { "ahead", ahead } };
         }
 
@@ -3361,8 +3382,12 @@ const ICON=v=>'<svg viewBox=""0 0 24 24"" fill=""none"" stroke=""currentColor"" 
 const CARET='<svg class=""c"" viewBox=""0 0 10 10"" fill=""none"" stroke=""currentColor"" stroke-width=""1.6""><path d=""M2 3.5l3 3 3-3""/></svg>';
 let DATA=null;
 async function load(){
-  try{const r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw new Error(await r.text());DATA=await r.json();draw(DATA)}
-  catch(e){$('#list').innerHTML='<p class=""empty"">'+esc(e.message||'LaunchWick did not answer. Is the PC awake?')+'</p>'}
+  // The last list shows at once while the PC answers
+  if(!DATA){try{const c=JSON.parse(localStorage.getItem('lw-state'));if(c){DATA=c;draw(c)}}catch(e){}}
+  $('#reload').style.opacity=.4;
+  try{const r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw new Error(await r.text());DATA=await r.json();draw(DATA);try{localStorage.setItem('lw-state',JSON.stringify(DATA))}catch(e){}}
+  catch(e){if(!DATA)$('#list').innerHTML='<p class=""empty"">'+esc(e.message||'LaunchWick did not answer. Is the PC awake?')+'</p>'}
+  $('#reload').style.opacity=1;
 }
 // The same rows as the panel: a dot and the name, then one button per verb, with a menu when a verb has several targets
 function draw(d){
