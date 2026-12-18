@@ -1616,7 +1616,7 @@ namespace LaunchWick
         Button reload, settings, collapse, close;
         readonly Dictionary<string, Label> dots = new Dictionary<string, Label>();
         // Changes per repo, keyed by the repo's folder, for the dots in a suite's dropdowns
-        Dictionary<string, Changes> repoChanges = new Dictionary<string, Changes>();
+        Dictionary<string, Changes> repoChanges = new Dictionary<string, Changes>(StringComparer.OrdinalIgnoreCase);
         System.Windows.Forms.Timer dotTimer, watchTimer;
         FileSystemWatcher watcher, repoWatcher;
         DateTime lastDots = DateTime.MinValue;
@@ -1674,10 +1674,11 @@ namespace LaunchWick
             state.Projects = Tidy(state.Projects);
             BuildGrid();
 
-            dotTimer = new System.Windows.Forms.Timer { Interval = 60000 };
+            // Edits in the working tree are picked up every 30 seconds and whenever the panel gets focus
+            dotTimer = new System.Windows.Forms.Timer { Interval = 30000 };
             dotTimer.Tick += (s, e) => RefreshDots();
             dotTimer.Start();
-            Activated += (s, e) => { if ((DateTime.Now - lastDots).TotalSeconds > 10) RefreshDots(); };
+            Activated += (s, e) => { if ((DateTime.Now - lastDots).TotalSeconds > 3) RefreshDots(); };
 
             // New or removed bats show up on their own
             watchTimer = new System.Windows.Forms.Timer { Interval = 700 };
@@ -2095,45 +2096,117 @@ namespace LaunchWick
             return b;
         }
 
+        int dotsGeneration;
+        readonly Dictionary<string, List<string>> projectRepos = new Dictionary<string, List<string>>();
+        readonly Dictionary<string, FileSystemWatcher> gitWatchers = new Dictionary<string, FileSystemWatcher>(StringComparer.OrdinalIgnoreCase);
+        readonly HashSet<string> touchedRepos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        System.Windows.Forms.Timer repoTimer;
+
+        // Every repo of every project, read in parallel. A slower, older refresh never overwrites a newer one.
         void RefreshDots()
         {
             lastDots = DateTime.Now;
+            int generation = ++dotsGeneration;
             List<string> names = dots.Keys.ToList();
             Task.Factory.StartNew(() =>
             {
-                // Each repo once: its own result feeds the dropdown dots, the sum feeds the project's dot
-                Dictionary<string, Changes> result = new Dictionary<string, Changes>();
-                Dictionary<string, Changes> perRepo = new Dictionary<string, Changes>();
-                foreach (string n in names)
-                {
-                    Changes sum = new Changes();
-                    foreach (string r in Projects.Repos(Path.Combine(Projects.Root, n)))
-                    {
-                        Changes one = Projects.RepoChanges(r);
-                        perRepo[r] = one;
-                        sum.IsRepo = true;
-                        sum.Files += one.Files;
-                        sum.Ahead += one.Ahead;
-                    }
-                    result[n] = sum;
-                }
-                return Tuple.Create(result, perRepo);
+                Dictionary<string, List<string>> repos = names.ToDictionary(n => n, n => Projects.Repos(Path.Combine(Projects.Root, n)));
+                List<string> all = repos.Values.SelectMany(r => r).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                System.Collections.Concurrent.ConcurrentDictionary<string, Changes> perRepo = new System.Collections.Concurrent.ConcurrentDictionary<string, Changes>(StringComparer.OrdinalIgnoreCase);
+                Parallel.ForEach(all, new ParallelOptions { MaxDegreeOfParallelism = 4 }, r => perRepo[r] = Projects.RepoChanges(r));
+                return Tuple.Create(repos, new Dictionary<string, Changes>(perRepo, StringComparer.OrdinalIgnoreCase));
             }).ContinueWith(t =>
             {
-                if (IsDisposed || t.IsFaulted) return;
+                if (IsDisposed || t.IsFaulted || generation != dotsGeneration) return;
+                projectRepos.Clear();
+                foreach (KeyValuePair<string, List<string>> kv in t.Result.Item1) projectRepos[kv.Key] = kv.Value;
                 repoChanges = t.Result.Item2;
-                foreach (KeyValuePair<string, Changes> kv in t.Result.Item1)
+                foreach (string n in projectRepos.Keys) PaintDot(n);
+                WatchRepos();
+            }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+
+        // A project's dot from its repos' latest results
+        void PaintDot(string project)
+        {
+            Label dot;
+            List<string> repos;
+            if (!dots.TryGetValue(project, out dot) || dot.IsDisposed || !projectRepos.TryGetValue(project, out repos)) return;
+            if (repos.Count == 0) { dot.ForeColor = Look.Paper; UI.Tips.SetToolTip(dot, "Not a git repo"); return; }
+            Changes sum = new Changes { IsRepo = true };
+            foreach (string r in repos)
+            {
+                Changes c;
+                if (!repoChanges.TryGetValue(r, out c)) continue;
+                sum.Files += c.Files;
+                sum.Ahead += c.Ahead;
+            }
+            string what = Projects.Describe(sum);
+            dot.ForeColor = what != null ? Look.Amber : Look.Line;
+            UI.Tips.SetToolTip(dot, what ?? "Everything committed and pushed");
+        }
+
+        // Git writes into a repo's .git folder on every commit, push, pull, stage and discard,
+        // so watching it updates that repo's dot within a second, wherever the git command ran
+        void WatchRepos()
+        {
+            HashSet<string> wanted = new HashSet<string>(projectRepos.Values.SelectMany(r => r), StringComparer.OrdinalIgnoreCase);
+            foreach (string gone in gitWatchers.Keys.Where(k => !wanted.Contains(k)).ToList())
+            {
+                gitWatchers[gone].Dispose();
+                gitWatchers.Remove(gone);
+            }
+            foreach (string repo in wanted)
+            {
+                string git = Path.Combine(repo, ".git");
+                if (gitWatchers.ContainsKey(repo) || !Directory.Exists(git)) continue;
+                try
                 {
-                    Label dot;
-                    if (!dots.TryGetValue(kv.Key, out dot)) continue;
-                    Changes c = kv.Value;
-                    if (!c.IsRepo) { dot.ForeColor = Look.Paper; UI.Tips.SetToolTip(dot, "Not a git repo"); continue; }
-                    List<string> parts = new List<string>();
-                    if (c.Files > 0) parts.Add(c.Files + (c.Files == 1 ? " file changed" : " files changed"));
-                    if (c.Ahead > 0) parts.Add(c.Ahead + (c.Ahead == 1 ? " commit not pushed" : " commits not pushed"));
-                    dot.ForeColor = parts.Count > 0 ? Look.Amber : Look.Line;
-                    UI.Tips.SetToolTip(dot, parts.Count > 0 ? string.Join(", ", parts) : "Everything committed and pushed");
+                    FileSystemWatcher w = new FileSystemWatcher(git) { IncludeSubdirectories = true, NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.DirectoryName };
+                    string r = repo;
+                    FileSystemEventHandler touched = (s, e) =>
+                    {
+                        // Object files come with the ref and index writes that follow them, so they add nothing
+                        if (e.FullPath.IndexOf("\\objects\\", StringComparison.OrdinalIgnoreCase) >= 0) return;
+                        if (IsHandleCreated && !IsDisposed) BeginInvoke(new Action(() => TouchRepo(r)));
+                    };
+                    w.Changed += touched;
+                    w.Created += touched;
+                    w.Deleted += touched;
+                    w.Renamed += (s, e) => touched(s, e);
+                    w.EnableRaisingEvents = true;
+                    gitWatchers[repo] = w;
                 }
+                catch { }
+            }
+        }
+
+        // Collects the repos git touched and reads them again once git has gone quiet for a moment
+        void TouchRepo(string repo)
+        {
+            touchedRepos.Add(repo);
+            if (repoTimer == null)
+            {
+                repoTimer = new System.Windows.Forms.Timer { Interval = 800 };
+                repoTimer.Tick += (s, e) => { repoTimer.Stop(); RefreshTouched(); };
+            }
+            repoTimer.Stop();
+            repoTimer.Start();
+        }
+
+        void RefreshTouched()
+        {
+            List<string> repos = touchedRepos.ToList();
+            touchedRepos.Clear();
+            int generation = dotsGeneration;
+            Task.Factory.StartNew(() => repos.ToDictionary(r => r, r => Projects.RepoChanges(r), StringComparer.OrdinalIgnoreCase)).ContinueWith(t =>
+            {
+                if (IsDisposed || t.IsFaulted || generation != dotsGeneration) return;
+                Dictionary<string, Changes> updated = new Dictionary<string, Changes>(repoChanges, StringComparer.OrdinalIgnoreCase);
+                foreach (KeyValuePair<string, Changes> kv in t.Result) updated[kv.Key] = kv.Value;
+                repoChanges = updated;
+                foreach (KeyValuePair<string, List<string>> kv in projectRepos)
+                    if (kv.Value.Any(r => t.Result.ContainsKey(r))) PaintDot(kv.Key);
             }, TaskScheduler.FromCurrentSynchronizationContext());
         }
 
