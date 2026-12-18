@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.3
+
+- Discard on the phone remote, with the same sheet as the panel: every file it throws away, a box for new files, and a red Discard button.
+- Helper bats like Commit Message.bat stay off the panel again.
+
 ## 0.3.2
 
 - Every phone remote sheet has a fold button, the panel's ^, to close it.

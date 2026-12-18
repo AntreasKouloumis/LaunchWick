@@ -321,7 +321,7 @@ namespace LaunchWick
 
     static class Brand
     {
-        public const string Version = "0.3.2";
+        public const string Version = "0.3.3";
         public const string Author = "Antreas Kouloumis";
         public const string Site = "https://www.antreaskouloumis.com";
 
@@ -750,6 +750,7 @@ namespace LaunchWick
         public const string ControlsFolder = "Controls";
 
         // Bats that are helpers, not actions
+        static readonly string[] skip = { "Commit Message.bat", "Check Metadata.bat", "LaunchWick v1.bat", "Cockpit.bat", "Control Panel.bat" };
         static readonly string[] verbOrder = { "Open link", "Open", "Run", "Build", "Commit", "Discard", "Publish", "Deploy", "Access", "Set", "Take", "Unveil" };
 
         public static IEnumerable<string> Folders()
@@ -774,6 +775,7 @@ namespace LaunchWick
             // "Verb Project.bat" next to the projects, from before the Controls folders
             foreach (string f in Directory.GetFiles(Root, "*.bat"))
             {
+                if (skip.Contains(System.IO.Path.GetFileName(f), StringComparer.OrdinalIgnoreCase)) continue;
                 Match m = Regex.Match(System.IO.Path.GetFileNameWithoutExtension(f), "^(Set Password|Take Offline|\\S+) (.+)$");
                 if (m.Success && m.Groups[2].Value == project) bats.Add(new ActionItem { Verb = m.Groups[1].Value, Label = project, Path = f });
             }
@@ -785,6 +787,7 @@ namespace LaunchWick
             if (Directory.Exists(controls)) files.AddRange(Directory.GetFiles(controls, "*.bat"));
             foreach (string f in files)
             {
+                if (skip.Contains(System.IO.Path.GetFileName(f), StringComparer.OrdinalIgnoreCase)) continue;
                 string name = System.IO.Path.GetFileNameWithoutExtension(f);
                 Match m = Regex.Match(name, "^(Set Password|Take Offline|Run|Build|Commit|Discard|Publish|Unveil|Deploy|Open)(?: (.+))?$");
                 if (name.StartsWith("Commit All ")) bats.Add(new ActionItem { Verb = "Commit", Label = "All repos, one after another", Path = f });
@@ -2864,8 +2867,8 @@ namespace LaunchWick
 
         class Job { public readonly StringBuilder Log = new StringBuilder(); public bool Done, Ok; }
 
-        // The actions a phone can run; the rest need the PC (opening editors) or a closer look (discarding)
-        static readonly string[] builtins = { "commit", "commit-all", "publish", "unveil", "deploy", "link" };
+        // The actions a phone can run; opening editors and running dev servers need the PC
+        static readonly string[] builtins = { "commit", "commit-all", "discard", "discard-all", "publish", "unveil", "deploy", "link" };
         static readonly string[] batVerbs = { "Publish", "Deploy", "Commit", "Build", "Unveil" };
 
 
@@ -3063,6 +3066,13 @@ namespace LaunchWick
                 Json(s, CommitJson(a));
                 return;
             }
+            if (method == "GET" && bare == "/api/discard")
+            {
+                ActionItem a = Find(Get(q, "p"), Get(q, "a"));
+                if (a == null) { Send(s, 404, "text/plain", "That action is gone. Refresh."); return; }
+                Json(s, DiscardJson(a));
+                return;
+            }
             if (method == "GET" && bare == "/api/job")
             {
                 Job j;
@@ -3080,7 +3090,8 @@ namespace LaunchWick
                 if (a == null) { Send(s, 404, "text/plain", "That action is gone. Refresh."); return; }
                 Dictionary<string, object> messages = d.ContainsKey("messages") ? d["messages"] as Dictionary<string, object> : null;
                 bool pushOnly = d.ContainsKey("pushOnly") && d["pushOnly"] is bool && (bool)d["pushOnly"];
-                string script = Script(project, a, messages, pushOnly);
+                bool includeNew = d.ContainsKey("includeNew") && d["includeNew"] is bool && (bool)d["includeNew"];
+                string script = a.Builtin == "discard" || a.Builtin == "discard-all" ? DiscardScript(a, includeNew) : Script(project, a, messages, pushOnly);
                 if (script == null) { Send(s, 400, "text/plain", "This action only runs on the PC."); return; }
                 Json(s, new Dictionary<string, object> { { "job", Start(a.Verb + " " + project, script) } });
                 return;
@@ -3127,8 +3138,8 @@ namespace LaunchWick
         // For a commit, what its repos hold: files changed and commits not pushed
         static object ChangesOf(ActionItem a)
         {
-            if (a.Builtin != "commit" && a.Builtin != "commit-all") return null;
-            List<string> repos = a.Builtin == "commit-all" ? Projects.Repos(a.Repo) : new List<string> { a.Repo };
+            if (a.Builtin != "commit" && a.Builtin != "commit-all" && a.Builtin != "discard" && a.Builtin != "discard-all") return null;
+            List<string> repos = a.Builtin.EndsWith("-all") ? Projects.Repos(a.Repo) : new List<string> { a.Repo };
             int files = 0, ahead = 0;
             foreach (string r in repos) { Changes c = ChangesFor(r); files += c.Files; ahead += c.Ahead; }
             return new Dictionary<string, object> { { "files", files }, { "ahead", ahead } };
@@ -3171,6 +3182,46 @@ namespace LaunchWick
                 });
             }
             return new Dictionary<string, object> { { "repos", list } };
+        }
+
+        // The same list the panel's Discard dialog shows: per repo, the changed and the new files
+        static object DiscardJson(ActionItem a)
+        {
+            List<object> list = new List<object>();
+            foreach (string r in a.Builtin == "discard-all" ? Projects.Repos(a.Repo) : new List<string> { a.Repo })
+            {
+                string[] lines = DirtyLines(r);
+                if (lines.Length == 0) continue;
+                list.Add(new Dictionary<string, object>
+                {
+                    { "repo", Path.GetFileName(r) },
+                    { "changed", lines.Where(l => !l.StartsWith("??")).Select(l => l.Substring(Math.Min(3, l.Length))).ToList() },
+                    { "added", lines.Where(l => l.StartsWith("??")).Select(l => l.Substring(Math.Min(3, l.Length))).ToList() },
+                });
+            }
+            return new Dictionary<string, object> { { "repos", list } };
+        }
+
+        static string[] DirtyLines(string repo)
+        {
+            return (Projects.Git(repo, "status --porcelain") ?? "").Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd(new[] { '\r' })).ToArray();
+        }
+
+        // Back to the last commit, as the panel does it; new files go only when the box was ticked
+        static string DiscardScript(ActionItem a, bool includeNew)
+        {
+            StringBuilder b = new StringBuilder();
+            foreach (string r in a.Builtin == "discard-all" ? Projects.Repos(a.Repo) : new List<string> { a.Repo })
+            {
+                string[] lines = DirtyLines(r);
+                if (lines.Length == 0) continue;
+                string name = Path.GetFileName(r), git = "git -C \"" + r + "\" ";
+                b.AppendLine("echo == " + name);
+                if (lines.Any(l => !l.StartsWith("??")))
+                    b.AppendLine(git + "rev-parse --verify --quiet HEAD >nul && (" + git + "reset --hard HEAD) || echo " + name + " has no commits yet, nothing to go back to");
+                if (includeNew && lines.Any(l => l.StartsWith("??"))) b.AppendLine(git + "clean -fd");
+            }
+            return b.Length == 0 ? "echo Nothing to discard." : b.ToString();
         }
 
         static string Script(string project, ActionItem a, Dictionary<string, object> messages, bool pushOnly)
@@ -3360,6 +3411,8 @@ h2{font-size:12px;font-weight:500;color:var(--muted);margin:10px 4px 2px}
 label{display:block;font-size:13px;color:var(--muted);margin:10px 0 6px}
 textarea{width:100%;background:var(--paper2);color:var(--ink);border:1px solid var(--accent);border-radius:10px;padding:10px;font:inherit;resize:none;overflow:hidden}
 .row{display:flex;gap:10px;margin-top:6px}.row button{flex:1;border-radius:12px;padding:13px;border:1px solid var(--line);background:var(--paper2)}
+.row .danger{color:var(--danger);border-color:var(--danger)}.row button:disabled{opacity:.4}
+.tick{display:flex;align-items:center;gap:10px;color:var(--ink);font-size:15px;margin:12px 0 4px}.tick input{width:20px;height:20px;accent-color:var(--danger)}
 .row .primary{background:var(--accent);border-color:var(--accent);color:#08201d;font-weight:600}
 pre.log{background:var(--paper2);border:1px solid var(--line);border-radius:10px;padding:10px;font:12.5px/1.5 Consolas,monospace;white-space:pre-wrap;word-break:break-word;max-height:55vh;overflow:auto}
 .state{color:var(--muted);margin:0 0 10px}.state.ok{color:var(--accent)}.state.bad{color:var(--danger)}
@@ -3372,7 +3425,7 @@ pre.log{background:var(--paper2);border:1px solid var(--line);border-radius:10px
 const $=s=>document.querySelector(s);
 const esc=s=>String(s==null?'':s).replace(/[&<>""']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','""':'&quot;',""'"":'&#39;'}[c]));
 const warn=['Unveil','Discard','Take Offline'],go=['Publish','Deploy'];
-const P={ 'Open link':'<path d=""M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5""/>',
+const P={ Discard:'<path d=""M9 7L4 12l5 5M4 12h11a5 5 0 0 1 0 10h-3""/>', 'Open link':'<path d=""M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5""/>',
  Commit:'<path d=""M12 17V5M7 10l5-5 5 5M5 20h14""/>', Publish:'<circle cx=""12"" cy=""12"" r=""9""/><path d=""M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18""/>',
  Deploy:'<circle cx=""12"" cy=""12"" r=""9""/><path d=""M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18""/>', Unveil:'<rect x=""5"" y=""11"" width=""14"" height=""9"" rx=""2""/><path d=""M8 11V7a4 4 0 0 1 7.5-2""/>',
  Build:'<path d=""M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.4 2.4-2.6-.6-.6-2.6z""/>' };
@@ -3441,6 +3494,25 @@ async function act(p,x){
     document.querySelectorAll('textarea').forEach(t=>{grow(t);t.addEventListener('input',()=>grow(t))});
     const send=pushOnly=>{const m={};document.querySelectorAll('textarea').forEach(t=>m[t.dataset.repo]=t.value);run(p,a,'Commit '+p,{messages:m,pushOnly})};
     $('#cp').onclick=()=>send(false);$('#po').onclick=()=>send(true);
+    return;
+  }
+  if(k==='discard'||k==='discard-all'){
+    sheet('<h3>Discard changes in '+esc(p)+'</h3><p class=""state"">Reading the changes...</p>');
+    const r=await fetch('/api/discard?p='+encodeURIComponent(p)+'&a='+a,{cache:'no-store'});
+    if(!r.ok){sheet('<h3>Discard changes in '+esc(p)+'</h3><p class=""state bad"">'+esc(await r.text())+'</p>');return}
+    const d=await r.json();
+    if(!d.repos.length){sheet('<h3>Discard changes in '+esc(p)+'</h3><p class=""state"">Nothing to discard.</p>');return}
+    let changed=0,added=0,lines=[];
+    for(const x of d.repos){changed+=x.changed.length;added+=x.added.length;if(d.repos.length>1)lines.push(x.repo);
+      for(const f of x.changed)lines.push((d.repos.length>1?'  ':'')+'changed  '+f);for(const f of x.added)lines.push((d.repos.length>1?'  ':'')+'new      '+f)}
+    let h='<h3>Discard changes in '+esc(p)+'</h3><p class=""state"">These uncommitted changes go back to the last commit. This cannot be undone.</p><div class=""files"">'+esc(lines.join('\n'))+'</div>';
+    if(added)h+='<label class=""tick""><input type=""checkbox"" id=""nw""> Also delete the '+added+(added==1?' new file':' new files')+' git does not track yet</label>';
+    h+='<div class=""row""><button class=""danger"" id=""dc"">'+(changed?'Discard '+changed+(changed==1?' change':' changes'):'Discard')+'</button><button id=""cn"">Cancel</button></div>';
+    sheet(h);
+    const dc=$('#dc'),nw=$('#nw');
+    if(!changed&&nw){dc.disabled=true;nw.onchange=()=>dc.disabled=!nw.checked}
+    $('#cn').onclick=hide;
+    dc.onclick=()=>run(p,a,'Discard '+p,{includeNew:!!(nw&&nw.checked)});
     return;
   }
   if(!confirm(v+' '+p+'?'+(v==='Unveil'?'\n\nThe full site becomes public, search engines included.':'')))return;

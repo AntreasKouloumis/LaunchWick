@@ -66,7 +66,7 @@ LaunchWick can serve a phone page with your projects, their dots and their commi
 3. In LaunchWick's Settings, turn on the phone remote and fill in your team domain, the application's AUD tag and the phone address. A QR code for the address appears below them.
 4. Scan the code with your phone, sign in with the emailed code, and add the page to your home screen.
 
-Every request must carry a valid Cloudflare Access token for your team and app, so the page refuses anything that skipped the sign-in. Discard, Open and Run stay on the PC.
+Every request must carry a valid Cloudflare Access token for your team and app, so the page refuses anything that skipped the sign-in. Open and Run stay on the PC.
 
 ## Settings
 
