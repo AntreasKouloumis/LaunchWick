@@ -321,7 +321,7 @@ namespace LaunchWick
 
     static class Brand
     {
-        public const string Version = "0.3.1";
+        public const string Version = "0.3.2";
         public const string Author = "Antreas Kouloumis";
         public const string Site = "https://www.antreaskouloumis.com";
 
@@ -750,7 +750,6 @@ namespace LaunchWick
         public const string ControlsFolder = "Controls";
 
         // Bats that are helpers, not actions
-        static readonly string[] skip = { "Commit Message.bat", "Check Metadata.bat", "LaunchWick v1.bat", "Cockpit.bat", "Control Panel.bat" };
         static readonly string[] verbOrder = { "Open link", "Open", "Run", "Build", "Commit", "Discard", "Publish", "Deploy", "Access", "Set", "Take", "Unveil" };
 
         public static IEnumerable<string> Folders()
@@ -775,7 +774,6 @@ namespace LaunchWick
             // "Verb Project.bat" next to the projects, from before the Controls folders
             foreach (string f in Directory.GetFiles(Root, "*.bat"))
             {
-                if (skip.Contains(System.IO.Path.GetFileName(f), StringComparer.OrdinalIgnoreCase)) continue;
                 Match m = Regex.Match(System.IO.Path.GetFileNameWithoutExtension(f), "^(Set Password|Take Offline|\\S+) (.+)$");
                 if (m.Success && m.Groups[2].Value == project) bats.Add(new ActionItem { Verb = m.Groups[1].Value, Label = project, Path = f });
             }
@@ -787,7 +785,6 @@ namespace LaunchWick
             if (Directory.Exists(controls)) files.AddRange(Directory.GetFiles(controls, "*.bat"));
             foreach (string f in files)
             {
-                if (skip.Contains(System.IO.Path.GetFileName(f), StringComparer.OrdinalIgnoreCase)) continue;
                 string name = System.IO.Path.GetFileNameWithoutExtension(f);
                 Match m = Regex.Match(name, "^(Set Password|Take Offline|Run|Build|Commit|Discard|Publish|Unveil|Deploy|Open)(?: (.+))?$");
                 if (name.StartsWith("Commit All ")) bats.Add(new ActionItem { Verb = "Commit", Label = "All repos, one after another", Path = f });
@@ -3356,8 +3353,9 @@ h2{font-size:12px;font-weight:500;color:var(--muted);margin:10px 4px 2px}
 .acts button.go{color:var(--accent)}.acts button.warn{color:var(--danger)}
 .menu button{display:flex;align-items:center;gap:9px;flex-wrap:wrap;width:100%;text-align:left;background:var(--paper2);border:1px solid var(--line);border-radius:10px;padding:13px 14px;margin-bottom:8px;font-size:16px}.menu small{flex-basis:100%;margin-left:17px;color:var(--muted);font-size:13px}
 .sheet{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:flex-end}.sheet.on{display:flex}
-.box{background:var(--paper);border-top:1px solid var(--line);border-radius:18px 18px 0 0;width:100%;max-height:88vh;overflow:auto;padding:18px 16px calc(env(safe-area-inset-bottom) + 18px)}
-.box h3{margin:0 0 12px;font-size:18px}.repo{margin-bottom:16px}.repo b{display:block;margin-bottom:6px}
+.box{position:relative;background:var(--paper);border-top:1px solid var(--line);border-radius:18px 18px 0 0;width:100%;max-height:88vh;overflow:auto;padding:18px 16px calc(env(safe-area-inset-bottom) + 18px)}
+.box h3{margin:0 44px 12px 0;font-size:18px}
+.fold{position:absolute;top:12px;right:12px;width:38px;height:32px;display:flex;align-items:center;justify-content:center;background:var(--paper2);border:1px solid var(--line);border-radius:8px;color:var(--muted)}.fold svg{width:16px;height:16px}.repo{margin-bottom:16px}.repo b{display:block;margin-bottom:6px}
 .files{background:var(--paper2);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font:13px/1.6 Consolas,monospace;color:var(--muted);max-height:140px;overflow:auto;white-space:pre}
 label{display:block;font-size:13px;color:var(--muted);margin:10px 0 6px}
 textarea{width:100%;background:var(--paper2);color:var(--ink);border:1px solid var(--accent);border-radius:10px;padding:10px;font:inherit;resize:none;overflow:hidden}
@@ -3411,7 +3409,8 @@ function draw(d){
 function busy(a){return a.changes&&(a.changes.files>0||a.changes.ahead>0)}
 function note(a){if(!a.changes)return'';const c=a.changes,t=[];if(c.files)t.push(c.files+(c.files==1?' file changed':' files changed'));if(c.ahead)t.push(c.ahead+' to push');return t.length?t.join(', '):'Nothing to commit'}
 function actionsOf(p,v){for(const g of DATA.groups)for(const x of g.projects)if(x.name===p)return x.actions.filter(a=>a.verb===v);return[]}
-function sheet(html){$('#box').innerHTML=html;$('#sheet').classList.add('on')}
+// Every sheet folds away with the panel's fold button
+function sheet(html){$('#box').innerHTML='<button class=""fold"" aria-label=""Close"" onclick=""hide();if(DATA)load()""><svg viewBox=""0 0 24 24"" fill=""none"" stroke=""currentColor"" stroke-width=""2.2"" stroke-linecap=""round"" stroke-linejoin=""round""><path d=""M5 15l7-7 7 7""/></svg></button>'+html;$('#sheet').classList.add('on')}
 function hide(){$('#sheet').classList.remove('on')}
 $('#sheet').addEventListener('click',e=>{if(e.target.id==='sheet')hide()});
 function grow(t){t.style.height='auto';t.style.height=t.scrollHeight+'px'}

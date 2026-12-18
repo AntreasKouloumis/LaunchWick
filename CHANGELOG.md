@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2
+
+- Every phone remote sheet has a fold button, the panel's ^, to close it.
+- No hidden list of bat names: every bat in a project's Controls folder shows as a button.
+
 ## 0.3.1
 
 - The phone remote loads much faster: it reuses the panel's change counts and builds the rows in parallel, and shows the last list at once while the PC answers.
