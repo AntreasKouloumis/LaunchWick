@@ -1687,6 +1687,7 @@ namespace LaunchWick
         static readonly string[] filled = { "Publish", "Deploy" };
         static readonly string[] warning = { "Unveil", "Take Offline", "Discard" };
         static readonly int[] pad = { 16, 14, 14, 14 }; // left, top, right, bottom
+        const int FoldedWidth = 280, FoldedHeight = 32;  // shared by the OpusGrade desktop apps when folded
 
         public MainPanel()
         {
@@ -1825,11 +1826,22 @@ namespace LaunchWick
         void Fit()
         {
             header.Margin = Look.P(0, 0, 0, state.Collapsed ? 0 : 10);
+            // Collapsed, the panel is as wide as a folded RibbonFeed tab, so the OpusGrade desktop apps line up
+            header.MinimumSize = new Size(state.Collapsed ? Look.S(FoldedWidth - pad[0] - pad[2]) : 0, 0);
             grid.Visible = !state.Collapsed;
             stack.PerformLayout();
             Size size = stack.PreferredSize;
+            int width = size.Width + Look.S(pad[0] + pad[2]);
+            if (state.Collapsed)
+            {
+                // Collapsed, the header sits centered in a tab as tall as a folded RibbonFeed
+                int height = Math.Max(Look.S(FoldedHeight), size.Height);
+                stack.Location = new Point(Look.S(pad[0]), (height - size.Height) / 2);
+                ClientSize = new Size(width, height);
+                return;
+            }
             stack.Location = new Point(Look.S(pad[0]), Look.S(pad[1]));
-            ClientSize = new Size(size.Width + Look.S(pad[0] + pad[2]), size.Height + Look.S(pad[1] + pad[3]));
+            ClientSize = new Size(width, size.Height + Look.S(pad[1] + pad[3]));
         }
 
         // In a corner the panel snaps back after every change; dragged anywhere else it keeps its bottom edge
