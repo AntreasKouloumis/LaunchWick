@@ -57,6 +57,17 @@ To keep `Controls` out of a repo without touching its `.gitignore`, add `Control
 
 Publish, Access and Unveil follow one setup: work happens on `develop`, the live site deploys from `main`, the Cloudflare worker reads an `UNLOCK_CODE` secret to lock the site (`OPEN` lets everyone in, `CLOSED` keeps everyone out), and `src/data/flags.ts` holds `export const unveiled = false;` until launch.
 
+## Phone remote
+
+LaunchWick can serve a phone page with your projects, their dots and their commit, publish and deploy buttons. It is off by default and answers only on `localhost:47231`.
+
+1. In the [Cloudflare One dashboard](https://one.dash.cloudflare.com), set up a private web application for `http://localhost:47231` on a subdomain of yours, with an email policy that lets only you in.
+2. Run the tunnel commands it shows for Windows, so the tunnel runs as a service on this PC.
+3. In LaunchWick's Settings, turn on the phone remote and fill in your team domain, the application's AUD tag and the phone address. A QR code for the address appears below them.
+4. Scan the code with your phone, sign in with the emailed code, and add the page to your home screen.
+
+Every request must carry a valid Cloudflare Access token for your team and app, so the page refuses anything that skipped the sign-in. Discard, Open and Run stay on the PC.
+
 ## Settings
 
 Right-click the header or click the gear for:

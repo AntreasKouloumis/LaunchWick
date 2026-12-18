@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- Phone remote: a phone page for your projects, reached through a Cloudflare Tunnel and signed in with Cloudflare Access. Off until you turn it on in Settings. Settings shows its status and a QR code for your phone.
+
 ## 0.2.0
 
 - A simpler icon: one flame in one colour.

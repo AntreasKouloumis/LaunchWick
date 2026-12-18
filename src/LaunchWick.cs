@@ -11,7 +11,9 @@ using System.Drawing.Text;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -319,7 +321,7 @@ namespace LaunchWick
 
     static class Brand
     {
-        public const string Version = "0.2.0";
+        public const string Version = "0.3.0";
         public const string Author = "Antreas Kouloumis";
         public const string Site = "https://www.antreaskouloumis.com";
 
@@ -597,6 +599,9 @@ namespace LaunchWick
         public bool Collapsed;
         public List<string> Projects;
         public string Root;
+        // The phone remote: off until you turn it on, with your Cloudflare Access team and app
+        public bool Remote;
+        public string RemoteTeam = "", RemoteAud = "", RemoteUrl = "";
 
         public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LaunchWick");
         static readonly string file = Path.Combine(Dir, "state.json");
@@ -626,6 +631,10 @@ namespace LaunchWick
                 if (d.TryGetValue("bottom", out v) && v != null) s.Bottom = Convert.ToInt32(v);
                 if (d.TryGetValue("collapsed", out v) && v is bool) s.Collapsed = (bool)v;
                 if (d.TryGetValue("root", out v) && v is string) s.Root = (string)v;
+                if (d.TryGetValue("remote", out v) && v is bool) s.Remote = (bool)v;
+                if (d.TryGetValue("remoteTeam", out v) && v is string) s.RemoteTeam = (string)v;
+                if (d.TryGetValue("remoteAud", out v) && v is string) s.RemoteAud = (string)v;
+                if (d.TryGetValue("remoteUrl", out v) && v is string) s.RemoteUrl = (string)v;
                 List<string> cats = Strings(d, "categories");
                 s.Categories = Kinds.Order(cats);
                 object version;
@@ -659,6 +668,10 @@ namespace LaunchWick
                 d["collapsed"] = Collapsed;
                 d["projects"] = Projects;
                 if (Root != null) d["root"] = Root;
+                d["remote"] = Remote;
+                d["remoteTeam"] = RemoteTeam;
+                d["remoteAud"] = RemoteAud;
+                d["remoteUrl"] = RemoteUrl;
                 File.WriteAllText(file, new JavaScriptSerializer().Serialize(d));
             }
             catch { }
@@ -1760,6 +1773,7 @@ namespace LaunchWick
             if (state.Projects == null) state.Projects = FirstRunList();
             state.Projects = Tidy(state.Projects);
             BuildGrid();
+            Remote.Apply(state.Remote, state.RemoteTeam, state.RemoteAud, () => state.Projects);
 
             // Edits in the working tree are picked up every 30 seconds and whenever the panel gets focus
             dotTimer = new System.Windows.Forms.Timer { Interval = 30000 };
@@ -1809,6 +1823,8 @@ namespace LaunchWick
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
+            // Frees the port before the next LaunchWick, after an update or restart, wants it
+            Remote.Stop();
             SaveState();
             base.OnFormClosed(e);
         }
@@ -2629,6 +2645,40 @@ namespace LaunchWick
             CheckBox startup = new CheckBox { Text = "Start with Windows", AutoSize = true, ForeColor = Look.Ink, Checked = Startup.IsOn() };
             leftCol.Controls.Add(startup);
 
+            // The phone remote answers only through Cloudflare Access; both values come from its Zero Trust dashboard
+            leftCol.Controls.Add(heading("Phone remote", false));
+            CheckBox remote = new CheckBox { Text = "Serve the phone remote on localhost:" + Remote.Port, AutoSize = true, ForeColor = Look.Ink, Checked = state.Remote };
+            leftCol.Controls.Add(remote);
+            Label remoteStatus = UI.Text(Remote.Status, Look.Small, Remote.Status.StartsWith("Listening") ? Look.Accent : Look.Muted);
+            remoteStatus.MaximumSize = new Size(Look.S(240), 0);
+            remoteStatus.Margin = Look.P(0, 4, 0, 0);
+            leftCol.Controls.Add(remoteStatus);
+            Label teamLabel = UI.Text("Team domain, like name.cloudflareaccess.com", Look.Small, Look.Muted);
+            teamLabel.Margin = Look.P(0, 8, 0, 4);
+            TextBox teamBox = new TextBox { Text = state.RemoteTeam, Width = Look.S(240), BorderStyle = BorderStyle.FixedSingle, BackColor = Look.Paper2, ForeColor = Look.Ink };
+            Label audLabel = UI.Text("Application Audience (AUD) tag", Look.Small, Look.Muted);
+            audLabel.Margin = Look.P(0, 8, 0, 4);
+            TextBox audBox = new TextBox { Text = state.RemoteAud, Width = Look.S(240), BorderStyle = BorderStyle.FixedSingle, BackColor = Look.Paper2, ForeColor = Look.Ink };
+            leftCol.Controls.AddRange(new Control[] { teamLabel, teamBox, audLabel, audBox });
+
+            // The address the phone opens, and a code to scan it with the camera
+            Label urlLabel = UI.Text("Phone address, like launchwick.yoursite.com", Look.Small, Look.Muted);
+            urlLabel.Margin = Look.P(0, 8, 0, 4);
+            TextBox urlBox = new TextBox { Text = state.RemoteUrl, Width = Look.S(240), BorderStyle = BorderStyle.FixedSingle, BackColor = Look.Paper2, ForeColor = Look.Ink };
+            PictureBox code = new PictureBox { SizeMode = PictureBoxSizeMode.CenterImage, Size = new Size(Look.S(132), Look.S(132)), Margin = Look.P(0, 10, 0, 0), BackColor = Color.White };
+            Action showCode = () =>
+            {
+                string url = PhoneUrl(urlBox.Text);
+                Image old = code.Image;
+                code.Image = url.Length == 0 ? null : Qr.Picture(url, Look.S(132), Color.Black, Color.White);
+                code.Visible = code.Image != null;
+                UI.Tips.SetToolTip(code, url);
+                if (old != null) old.Dispose();
+            };
+            urlBox.TextChanged += (s, e) => showCode();
+            showCode();
+            leftCol.Controls.AddRange(new Control[] { urlLabel, urlBox, code });
+
             // Right: every folder with a section dropdown
             rightCol.Controls.Add(heading("Projects and their kind", true));
             System.Windows.Forms.Panel scroll = new System.Windows.Forms.Panel { AutoScroll = true, Margin = Padding.Empty };
@@ -2744,6 +2794,11 @@ namespace LaunchWick
             bool rootChanged = !string.Equals(newRoot, Projects.Root, StringComparison.OrdinalIgnoreCase);
             if (rootChanged) state.Root = newRoot;
             if (startup.Checked != Startup.IsOn()) Startup.Set(startup.Checked);
+            state.Remote = remote.Checked;
+            state.RemoteTeam = Remote.TeamHost(teamBox.Text);
+            state.RemoteAud = audBox.Text.Trim();
+            state.RemoteUrl = PhoneUrl(urlBox.Text);
+            Remote.Apply(state.Remote, state.RemoteTeam, state.RemoteAud, () => state.Projects);
 
             string theme = (string)themeBox.SelectedItem;
             if (theme != state.Theme || rootChanged)
@@ -2758,6 +2813,17 @@ namespace LaunchWick
             Changed();
         }
 
+        // "launchwick.example.com" becomes "https://launchwick.example.com"
+        static string PhoneUrl(string text)
+        {
+            string t = (text ?? "").Trim();
+            if (t.Length == 0) return "";
+            t = Regex.Replace(t, "^https?://", "", RegexOptions.IgnoreCase).TrimEnd(new[] { '/' });
+            // "www." in front of a subdomain names an address that does not exist
+            if (t.StartsWith("www.", StringComparison.OrdinalIgnoreCase) && t.Split('/')[0].Count(ch => ch == '.') >= 3) t = t.Substring(4);
+            return "https://" + t;
+        }
+
         // The prototype started from a shortcut in the Startup folder; the exe uses the Run key
         static void MoveOldStartup()
         {
@@ -2769,6 +2835,757 @@ namespace LaunchWick
                 if (File.Exists(p)) { try { File.Delete(p); had = true; } catch { } }
             }
             if (had) Startup.Set(true);
+        }
+    }
+
+    // ---------- phone remote ----------
+
+    // Serves a phone page and the panel's actions on localhost only. A Cloudflare Tunnel on this PC
+    // brings it to your phone, and Cloudflare Access signs you in first. Every request must carry
+    // Access's signed token for your team and app, so the page refuses anything that skipped the sign-in.
+    static class Remote
+    {
+        public const int Port = 47231;
+        static List<TcpListener> listeners = new List<TcpListener>();
+        // What the remote is doing, shown in Settings: listening, off, or why it could not start
+        public static string Status = "Off";
+        static string team, aud;
+        static Func<List<string>> layout;
+        static readonly Dictionary<string, Job> jobs = new Dictionary<string, Job>();
+        static Dictionary<string, RSAParameters> keys = new Dictionary<string, RSAParameters>();
+        static DateTime keysAt = DateTime.MinValue;
+        static readonly object gate = new object();
+
+        class Job { public readonly StringBuilder Log = new StringBuilder(); public bool Done, Ok; }
+
+        // The actions a phone can run; the rest need the PC (opening editors) or a closer look (discarding)
+        static readonly string[] builtins = { "commit", "commit-all", "publish", "unveil", "deploy", "link" };
+        static readonly string[] batVerbs = { "Publish", "Deploy", "Commit", "Build", "Unveil" };
+
+
+        public static void Apply(bool on, string teamName, string audTag, Func<List<string>> projects)
+        {
+            Stop();
+            layout = projects;
+            team = TeamHost(teamName);
+            aud = (audTag ?? "").Trim();
+            if (!on) { Status = "Off"; return; }
+            // A LaunchWick that is closing or updating can hold the port for a moment, so it keeps trying for 20 seconds
+            Status = "Starting";
+            int generation = ++starts;
+            Thread t = new Thread(() => Listen(generation)) { IsBackground = true, Name = "LaunchWick remote start" };
+            t.Start();
+        }
+
+        static int starts;
+
+        static void Listen(int generation)
+        {
+            List<string> errors = new List<string>();
+            DateTime until = DateTime.UtcNow.AddSeconds(20);
+            while (true)
+            {
+                errors.Clear();
+                List<TcpListener> started = new List<TcpListener>();
+                bool busy = false;
+                // Windows can send localhost to either address, so the remote listens on both
+                foreach (IPAddress address in new[] { IPAddress.Loopback, IPAddress.IPv6Loopback })
+                {
+                    try
+                    {
+                        TcpListener l = new TcpListener(address, Port);
+                        l.Start();
+                        started.Add(l);
+                    }
+                    catch (SocketException e) { errors.Add(address + ": " + e.Message); if (e.SocketErrorCode == SocketError.AddressAlreadyInUse) busy = true; }
+                    catch (Exception e) { errors.Add(address + ": " + e.Message); }
+                }
+                lock (gate)
+                {
+                    if (generation != starts) { foreach (TcpListener l in started) l.Stop(); return; }
+                    if (started.Count > 0 && !busy || DateTime.UtcNow > until)
+                    {
+                        listeners.AddRange(started);
+                        foreach (TcpListener l in started) new Thread(Accept) { IsBackground = true, Name = "LaunchWick remote" }.Start(l);
+                        Status = started.Count > 0 ? "Listening on localhost:" + Port : "Could not start: " + (busy ? "port " + Port + " is in use by another program" : string.Join("; ", errors));
+                        if (team.Length == 0 || aud.Length == 0) Status += ". Fill in both values below, or every request is refused.";
+                        Log(Status + (errors.Count > 0 ? " (" + string.Join("; ", errors) + ")" : ""));
+                        return;
+                    }
+                }
+                foreach (TcpListener l in started) l.Stop();
+                Thread.Sleep(500);
+            }
+        }
+
+        public static void Stop()
+        {
+            starts++;
+            foreach (TcpListener l in listeners) try { l.Stop(); } catch { }
+            listeners.Clear();
+        }
+
+        // A short log next to the settings, for when the phone cannot reach the panel
+        static void Log(string line)
+        {
+            try
+            {
+                string file = Path.Combine(State.Dir, "remote.log");
+                if (File.Exists(file) && new FileInfo(file).Length > 65536) File.Delete(file);
+                File.AppendAllText(file, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + line + Environment.NewLine);
+            }
+            catch { }
+        }
+
+        // "antreas", "antreas.cloudflareaccess.com" or the full address all name the same team
+        public static string TeamHost(string name)
+        {
+            string t = (name ?? "").Trim().ToLowerInvariant();
+            t = Regex.Replace(t, "^https?://", "").TrimEnd(new[] { '/' });
+            if (t.Length == 0) return "";
+            return t.Contains(".") ? t : t + ".cloudflareaccess.com";
+        }
+
+        static void Accept(object o)
+        {
+            TcpListener l = (TcpListener)o;
+            while (true)
+            {
+                TcpClient c;
+                try { c = l.AcceptTcpClient(); } catch { return; }
+                ThreadPool.QueueUserWorkItem(x => Serve((TcpClient)x), c);
+            }
+        }
+
+        static void Serve(TcpClient client)
+        {
+            using (client)
+            {
+                try
+                {
+                    client.ReceiveTimeout = 15000;
+                    NetworkStream stream = client.GetStream();
+                    string method, path; Dictionary<string, string> headers; string body;
+                    if (!Read(stream, out method, out path, out headers, out body)) return;
+                    string jwt;
+                    headers.TryGetValue("cf-access-jwt-assertion", out jwt);
+                    if (!Verify(jwt))
+                    {
+                        Log("Refused " + method + " " + path.Split('?')[0] + (string.IsNullOrEmpty(jwt) ? ": no Access token" : ": the Access token did not match the team domain and AUD tag"));
+                        Send(stream, 403, "text/plain; charset=utf-8", "LaunchWick only answers through your Cloudflare Access sign-in. Check the team name and audience tag in LaunchWick's settings.");
+                        return;
+                    }
+                    Route(stream, method, path, body);
+                }
+                catch (Exception e) { Log("Request failed: " + e.Message); }
+            }
+        }
+
+        static bool Read(NetworkStream s, out string method, out string path, out Dictionary<string, string> headers, out string body)
+        {
+            method = path = body = null;
+            headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            List<byte> head = new List<byte>();
+            while (head.Count < 65536)
+            {
+                int b = s.ReadByte();
+                if (b < 0) return false;
+                head.Add((byte)b);
+                int n = head.Count;
+                if (n >= 4 && head[n - 4] == 13 && head[n - 3] == 10 && head[n - 2] == 13 && head[n - 1] == 10) break;
+            }
+            string[] lines = Encoding.ASCII.GetString(head.ToArray()).Split(new[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries);
+            if (lines.Length == 0) return false;
+            string[] first = lines[0].Split(' ');
+            if (first.Length < 2) return false;
+            method = first[0];
+            path = first[1];
+            foreach (string l in lines.Skip(1))
+            {
+                int i = l.IndexOf(':');
+                if (i > 0) headers[l.Substring(0, i).Trim()] = l.Substring(i + 1).Trim();
+            }
+            string len;
+            int length = headers.TryGetValue("content-length", out len) ? Math.Min(262144, int.Parse(len)) : 0;
+            byte[] buf = new byte[length];
+            int got = 0;
+            while (got < length) { int r = s.Read(buf, got, length - got); if (r <= 0) break; got += r; }
+            body = Encoding.UTF8.GetString(buf, 0, got);
+            return true;
+        }
+
+        static void Send(NetworkStream s, int code, string type, string text) { Send(s, code, type, Encoding.UTF8.GetBytes(text)); }
+
+        static void Send(NetworkStream s, int code, string type, byte[] data)
+        {
+            string status = code == 200 ? "OK" : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : "Bad Request";
+            string head = "HTTP/1.1 " + code + " " + status + "\r\nContent-Type: " + type + "\r\nContent-Length: " + data.Length +
+                "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n";
+            byte[] h = Encoding.ASCII.GetBytes(head);
+            s.Write(h, 0, h.Length);
+            s.Write(data, 0, data.Length);
+        }
+
+        static void Json(NetworkStream s, object o) { Send(s, 200, "application/json; charset=utf-8", new JavaScriptSerializer().Serialize(o)); }
+
+        static Dictionary<string, string> Query(string path)
+        {
+            Dictionary<string, string> q = new Dictionary<string, string>();
+            int i = path.IndexOf('?');
+            if (i < 0) return q;
+            foreach (string part in path.Substring(i + 1).Split('&'))
+            {
+                string[] kv = part.Split(new[] { '=' }, 2);
+                q[Uri.UnescapeDataString(kv[0].Replace('+', ' '))] = kv.Length > 1 ? Uri.UnescapeDataString(kv[1].Replace('+', ' ')) : "";
+            }
+            return q;
+        }
+
+        static void Route(NetworkStream s, string method, string path, string body)
+        {
+            string bare = path.Split('?')[0];
+            Dictionary<string, string> q = Query(path);
+            if (method == "GET" && (bare == "/" || bare == "/index.html")) { Send(s, 200, "text/html; charset=utf-8", Page.Html); return; }
+            if (method == "GET" && bare == "/icon.png") { Send(s, 200, "image/png", Page.Icon()); return; }
+            if (method == "GET" && bare == "/manifest.json") { Send(s, 200, "application/manifest+json", Page.Manifest); return; }
+            if (method == "GET" && bare == "/api/state") { Json(s, StateJson()); return; }
+            if (method == "GET" && bare == "/api/commit")
+            {
+                ActionItem a = Find(Get(q, "p"), Get(q, "a"));
+                if (a == null) { Send(s, 404, "text/plain", "That action is gone. Refresh."); return; }
+                Json(s, CommitJson(a));
+                return;
+            }
+            if (method == "GET" && bare == "/api/job")
+            {
+                Job j;
+                lock (gate) jobs.TryGetValue(Get(q, "id"), out j);
+                if (j == null) { Send(s, 404, "text/plain", "No such job."); return; }
+                lock (j) Json(s, new Dictionary<string, object> { { "done", j.Done }, { "ok", j.Ok }, { "log", j.Log.ToString() } });
+                return;
+            }
+            if (method == "POST" && bare == "/api/run")
+            {
+                Dictionary<string, object> d = new JavaScriptSerializer().DeserializeObject(body) as Dictionary<string, object>;
+                if (d == null) { Send(s, 400, "text/plain", "Bad request."); return; }
+                string project = Convert.ToString(d.ContainsKey("p") ? d["p"] : null);
+                ActionItem a = Find(project, Convert.ToString(d.ContainsKey("a") ? d["a"] : null));
+                if (a == null) { Send(s, 404, "text/plain", "That action is gone. Refresh."); return; }
+                Dictionary<string, object> messages = d.ContainsKey("messages") ? d["messages"] as Dictionary<string, object> : null;
+                bool pushOnly = d.ContainsKey("pushOnly") && d["pushOnly"] is bool && (bool)d["pushOnly"];
+                string script = Script(project, a, messages, pushOnly);
+                if (script == null) { Send(s, 400, "text/plain", "This action only runs on the PC."); return; }
+                Json(s, new Dictionary<string, object> { { "job", Start(a.Verb + " " + project, script) } });
+                return;
+            }
+            Send(s, 404, "text/plain", "Not found.");
+        }
+
+        static string Get(Dictionary<string, string> q, string k) { string v; return q.TryGetValue(k, out v) ? v : null; }
+
+        // The panel's projects, by section, with the dots and the actions a phone can run
+        static object StateJson()
+        {
+            List<object> groups = new List<object>();
+            Dictionary<string, object> group = null;
+            List<string> list;
+            try { list = new List<string>(layout()); } catch { list = new List<string>(); }
+            string kind = null;
+            foreach (string p in list)
+            {
+                if (p.StartsWith("#")) { kind = p.Substring(1); group = null; continue; }
+                if (!Directory.Exists(Path.Combine(Projects.Root, p))) continue;
+                if (group == null) { group = new Dictionary<string, object> { { "kind", kind }, { "projects", new List<object>() } }; groups.Add(group); }
+                List<ActionItem> actions = Projects.Actions(p, kind);
+                List<object> acts = new List<object>();
+                for (int i = 0; i < actions.Count; i++)
+                    if (Allowed(actions[i])) acts.Add(new Dictionary<string, object> { { "id", i.ToString() }, { "verb", actions[i].Verb }, { "label", actions[i].Label }, { "kind", actions[i].Builtin ?? "bat" }, { "rank", Projects.VerbRank(actions[i].Verb) }, { "changes", ChangesOf(actions[i]) }, { "url", actions[i].Builtin == "link" ? actions[i].Repo : null } });
+                bool dirty = Projects.Repos(Path.Combine(Projects.Root, p)).Any(r => { Changes c = Projects.RepoChanges(r); return c.Files > 0 || c.Ahead > 0; });
+                ((List<object>)group["projects"]).Add(new Dictionary<string, object> { { "name", p }, { "dirty", dirty }, { "actions", acts } });
+            }
+            return new Dictionary<string, object> { { "groups", groups }, { "version", Brand.Version } };
+        }
+
+        // For a commit, what its repos hold: files changed and commits not pushed
+        static object ChangesOf(ActionItem a)
+        {
+            if (a.Builtin != "commit" && a.Builtin != "commit-all") return null;
+            List<string> repos = a.Builtin == "commit-all" ? Projects.Repos(a.Repo) : new List<string> { a.Repo };
+            int files = 0, ahead = 0;
+            foreach (string r in repos) { Changes c = Projects.RepoChanges(r); files += c.Files; ahead += c.Ahead; }
+            return new Dictionary<string, object> { { "files", files }, { "ahead", ahead } };
+        }
+
+        static bool Allowed(ActionItem a)
+        {
+            if (a.Builtin != null) return builtins.Contains(a.Builtin);
+            return batVerbs.Contains(a.Verb);
+        }
+
+        static ActionItem Find(string project, string id)
+        {
+            int i;
+            if (project == null || !int.TryParse(id, out i)) return null;
+            List<string> list;
+            try { list = new List<string>(layout()); } catch { return null; }
+            if (!list.Contains(project)) return null;
+            string kind = null;
+            foreach (string p in list) { if (p.StartsWith("#")) kind = p.Substring(1); else if (p == project) break; }
+            List<ActionItem> actions = Projects.Actions(project, kind);
+            return i >= 0 && i < actions.Count && Allowed(actions[i]) ? actions[i] : null;
+        }
+
+        static object CommitJson(ActionItem a)
+        {
+            List<string> repos = a.Builtin == "commit-all" ? Projects.Repos(a.Repo) : new List<string> { a.Repo };
+            List<object> list = new List<object>();
+            foreach (string r in repos)
+            {
+                Changes c = Projects.RepoChanges(r);
+                string status = Projects.Git(r, "status --porcelain") ?? "";
+                string[] files = status.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd(new[] { '\r' })).ToArray();
+                if (files.Length == 0 && c.Ahead == 0) continue;
+                list.Add(new Dictionary<string, object>
+                {
+                    { "repo", Path.GetFileName(r) }, { "ahead", c.Ahead },
+                    { "files", files.Select(l => (l.StartsWith("??") ? "new  " : l.Contains("D") && l.IndexOf('D') < 2 ? "deleted  " : "changed  ") + l.Substring(Math.Min(3, l.Length))).ToList() },
+                    { "message", files.Length > 0 ? CommitSuggestion.For(new[] { r }) : null },
+                });
+            }
+            return new Dictionary<string, object> { { "repos", list } };
+        }
+
+        static string Script(string project, ActionItem a, Dictionary<string, object> messages, bool pushOnly)
+        {
+            Func<string, string> message = r =>
+            {
+                object m;
+                return pushOnly || messages == null || !messages.TryGetValue(Path.GetFileName(r), out m) ? null : Convert.ToString(m).Trim();
+            };
+            if (a.Builtin == null) return "cd /d \"" + Path.GetDirectoryName(a.Path) + "\"\r\ncall \"" + a.Path + "\"";
+            switch (a.Builtin)
+            {
+                case "commit":
+                    return Scripts.CommitBlock(a.Repo, Projects.RepoChanges(a.Repo).Files > 0 ? message(a.Repo) : null);
+                case "commit-all":
+                {
+                    StringBuilder b = new StringBuilder();
+                    foreach (string r in Projects.Repos(a.Repo))
+                    {
+                        Changes c = Projects.RepoChanges(r);
+                        if (c.Files > 0 || c.Ahead > 0) b.Append(Scripts.CommitBlock(r, c.Files > 0 ? message(r) : null));
+                    }
+                    return b.Length == 0 ? "echo Every repo is committed and pushed." : b.ToString();
+                }
+                case "publish": return Scripts.Publish(a.Repo);
+                case "unveil": return Scripts.Unveil(a.Repo);
+                case "deploy": return "cd /d \"" + a.Repo + "\"\r\ncall npx wrangler@latest deploy";
+            }
+            return null;
+        }
+
+        // Runs a script with no window and keeps its output for the phone; input is closed, so a pause just ends
+        static string Start(string title, string body)
+        {
+            string id = Guid.NewGuid().ToString("N");
+            Job job = new Job();
+            lock (gate)
+            {
+                foreach (string old in jobs.Where(kv => kv.Value.Done).Select(kv => kv.Key).ToList()) if (jobs.Count > 20) jobs.Remove(old);
+                jobs[id] = job;
+            }
+            string dir = Path.Combine(Path.GetTempPath(), "LaunchWick");
+            Directory.CreateDirectory(dir);
+            string file = Path.Combine(dir, "remote-" + id + ".cmd");
+            File.WriteAllText(file, "@echo off\r\n" + body + "\r\n", new UTF8Encoding(false));
+            lock (job) job.Log.AppendLine(title);
+            ProcessStartInfo info = new ProcessStartInfo("cmd.exe", "/c \"" + file + "\"")
+            {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
+                StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
+            };
+            info.EnvironmentVariables["GIT_TERMINAL_PROMPT"] = "0";
+            Process p = new Process { StartInfo = info, EnableRaisingEvents = true };
+            DataReceivedEventHandler add = (s, e) => { if (e.Data != null) lock (job) job.Log.AppendLine(e.Data); };
+            p.OutputDataReceived += add;
+            p.ErrorDataReceived += add;
+            p.Exited += (s, e) =>
+            {
+                p.WaitForExit();
+                lock (job) { job.Ok = p.ExitCode == 0; job.Done = true; }
+                try { File.Delete(file); } catch { }
+                p.Dispose();
+            };
+            try
+            {
+                p.Start();
+                p.StandardInput.Close();
+                p.BeginOutputReadLine();
+                p.BeginErrorReadLine();
+            }
+            catch (Exception e)
+            {
+                lock (job) { job.Log.AppendLine(e.Message); job.Done = true; }
+            }
+            return id;
+        }
+
+        // ---- the Cloudflare Access token ----
+
+        static bool Verify(string jwt)
+        {
+            if (string.IsNullOrEmpty(jwt) || team.Length == 0 || aud.Length == 0) return false;
+            try
+            {
+                string[] parts = jwt.Split('.');
+                if (parts.Length != 3) return false;
+                JavaScriptSerializer js = new JavaScriptSerializer();
+                Dictionary<string, object> header = js.DeserializeObject(Encoding.UTF8.GetString(B64(parts[0]))) as Dictionary<string, object>;
+                Dictionary<string, object> claims = js.DeserializeObject(Encoding.UTF8.GetString(B64(parts[1]))) as Dictionary<string, object>;
+                if (header == null || claims == null || Convert.ToString(header["alg"]) != "RS256") return false;
+                RSAParameters key;
+                if (!Key(Convert.ToString(header["kid"]), out key)) return false;
+                using (RSACryptoServiceProvider rsa = new RSACryptoServiceProvider())
+                using (SHA256 sha = SHA256.Create())
+                {
+                    rsa.ImportParameters(key);
+                    if (!rsa.VerifyData(Encoding.ASCII.GetBytes(parts[0] + "." + parts[1]), sha, B64(parts[2]))) return false;
+                }
+                double now = (DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalSeconds;
+                if (!claims.ContainsKey("exp") || Convert.ToDouble(claims["exp"]) < now) return false;
+                if (Convert.ToString(claims.ContainsKey("iss") ? claims["iss"] : null).TrimEnd(new[] { '/' }) != "https://" + team) return false;
+                object a = claims.ContainsKey("aud") ? claims["aud"] : null;
+                IEnumerable<string> auds = a is object[] ? ((object[])a).Select(x => Convert.ToString(x)) : new[] { Convert.ToString(a) };
+                return auds.Contains(aud);
+            }
+            catch { return false; }
+        }
+
+        // Access signs with keys it publishes for your team; they are fetched again when a new one appears
+        static bool Key(string kid, out RSAParameters key)
+        {
+            lock (gate)
+            {
+                if (keys.TryGetValue(kid, out key) && DateTime.UtcNow - keysAt < TimeSpan.FromHours(6)) return true;
+                if (DateTime.UtcNow - keysAt < TimeSpan.FromSeconds(30) && !keys.ContainsKey(kid)) return false;
+                try
+                {
+                    ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+                    string text;
+                    using (WebClient web = new WebClient()) text = web.DownloadString("https://" + team + "/cdn-cgi/access/certs");
+                    Dictionary<string, object> d = new JavaScriptSerializer().DeserializeObject(text) as Dictionary<string, object>;
+                    Dictionary<string, RSAParameters> fresh = new Dictionary<string, RSAParameters>();
+                    foreach (object o in (object[])d["keys"])
+                    {
+                        Dictionary<string, object> k = (Dictionary<string, object>)o;
+                        if (Convert.ToString(k["kty"]) != "RSA") continue;
+                        fresh[Convert.ToString(k["kid"])] = new RSAParameters { Modulus = B64(Convert.ToString(k["n"])), Exponent = B64(Convert.ToString(k["e"])) };
+                    }
+                    keys = fresh;
+                }
+                catch { }
+                keysAt = DateTime.UtcNow;
+                return keys.TryGetValue(kid, out key);
+            }
+        }
+
+        static byte[] B64(string s)
+        {
+            s = s.Replace('-', '+').Replace('_', '/');
+            switch (s.Length % 4) { case 2: s += "=="; break; case 3: s += "="; break; }
+            return Convert.FromBase64String(s);
+        }
+    }
+
+    // The phone page: the panel's sections and buttons, in one file with no outside requests
+    static class Page
+    {
+        public const string Manifest = "{\"name\":\"LaunchWick\",\"short_name\":\"LaunchWick\",\"start_url\":\"/\",\"display\":\"standalone\",\"background_color\":\"#0e1319\",\"theme_color\":\"#0e1319\",\"icons\":[{\"src\":\"/icon.png\",\"sizes\":\"192x192\",\"type\":\"image/png\"}]}";
+
+        // The app icon, drawn the way the panel draws its flame
+        public static byte[] Icon()
+        {
+            using (Bitmap b = new Bitmap(192, 192))
+            using (Graphics g = Graphics.FromImage(b))
+            {
+                g.Clear(Color.FromArgb(11, 14, 20));
+                Brand.DrawFlame(g, new Rectangle(30, 30, 132, 132), Color.FromArgb(83, 210, 199), Color.Empty, Color.Empty);
+                using (MemoryStream m = new MemoryStream()) { b.Save(m, System.Drawing.Imaging.ImageFormat.Png); return m.ToArray(); }
+            }
+        }
+
+        public const string Html = @"<!DOCTYPE html><html lang=""en""><head><meta charset=""utf-8"">
+<meta name=""viewport"" content=""width=device-width,initial-scale=1,viewport-fit=cover"">
+<meta name=""theme-color"" content=""#0e1319""><meta name=""apple-mobile-web-app-capable"" content=""yes"">
+<link rel=""manifest"" href=""/manifest.json""><link rel=""apple-touch-icon"" href=""/icon.png""><title>LaunchWick</title>
+<style>
+:root{--paper:#0e1319;--paper2:#161d25;--line:#26303b;--ink:#e4eaf0;--muted:#8592a0;--accent:#53d2c7;--amber:#f0b44c;--danger:#e8735e}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.4 'Segoe UI',system-ui,sans-serif;padding:env(safe-area-inset-top) 0 calc(env(safe-area-inset-bottom) + 24px)}
+header{display:flex;align-items:center;gap:10px;padding:18px 18px 6px}header h1{font-size:20px;margin:0;flex:1}
+header svg{width:22px;height:22px}button{font:inherit;color:inherit;cursor:pointer}
+.ghost{background:none;border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+main{margin:4px 10px 0;background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:6px 10px 10px}
+h2{font-size:12px;font-weight:500;color:var(--muted);margin:10px 4px 2px}
+.r{display:flex;align-items:center;gap:6px;min-height:38px}
+.n{flex:1;min-width:0;display:flex;align-items:center;gap:7px;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--amber)}.dot.off{background:transparent}
+.acts{display:flex;gap:4px;flex:none}
+.acts button{width:38px;height:32px;display:flex;align-items:center;justify-content:center;gap:1px;background:var(--paper2);border:1px solid var(--line);border-radius:8px;padding:0;color:var(--ink)}
+.acts button.multi{width:46px}.acts button svg{width:17px;height:17px}.acts button .c{width:8px;height:8px}
+.acts button.go{color:var(--accent)}.acts button.warn{color:var(--danger)}
+.menu button{display:flex;align-items:center;gap:9px;flex-wrap:wrap;width:100%;text-align:left;background:var(--paper2);border:1px solid var(--line);border-radius:10px;padding:13px 14px;margin-bottom:8px;font-size:16px}.menu small{flex-basis:100%;margin-left:17px;color:var(--muted);font-size:13px}
+.sheet{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:flex-end}.sheet.on{display:flex}
+.box{background:var(--paper);border-top:1px solid var(--line);border-radius:18px 18px 0 0;width:100%;max-height:88vh;overflow:auto;padding:18px 16px calc(env(safe-area-inset-bottom) + 18px)}
+.box h3{margin:0 0 12px;font-size:18px}.repo{margin-bottom:16px}.repo b{display:block;margin-bottom:6px}
+.files{background:var(--paper2);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font:13px/1.6 Consolas,monospace;color:var(--muted);max-height:140px;overflow:auto;white-space:pre}
+label{display:block;font-size:13px;color:var(--muted);margin:10px 0 6px}
+textarea{width:100%;background:var(--paper2);color:var(--ink);border:1px solid var(--accent);border-radius:10px;padding:10px;font:inherit;resize:none;overflow:hidden}
+.row{display:flex;gap:10px;margin-top:6px}.row button{flex:1;border-radius:12px;padding:13px;border:1px solid var(--line);background:var(--paper2)}
+.row .primary{background:var(--accent);border-color:var(--accent);color:#08201d;font-weight:600}
+pre.log{background:var(--paper2);border:1px solid var(--line);border-radius:10px;padding:10px;font:12.5px/1.5 Consolas,monospace;white-space:pre-wrap;word-break:break-word;max-height:55vh;overflow:auto}
+.state{color:var(--muted);margin:0 0 10px}.state.ok{color:var(--accent)}.state.bad{color:var(--danger)}
+.empty{color:var(--muted);margin:30px 18px}
+</style></head><body>
+<header style=""padding:12px 18px 6px""><svg viewBox=""0 0 24 24""><path fill=""#53d2c7"" d=""M11.3 21.1c-3.3 0-5.6-2.3-5.6-5.4 0-2.6 1.6-4.4 3.4-6.2 1.8-1.8 3.7-3.6 4.6-7.3.9 2.6 1.6 5 1.9 7.5.4 2.9.4 5.6-.3 7.5-.8 2.4-2.1 3.9-4 3.9z""/></svg><h1>LaunchWick</h1><button class=""ghost"" id=""reload"" aria-label=""Refresh"" style=""border:0;padding:6px""><svg viewBox=""0 0 24 24"" fill=""none"" stroke=""#8592a0"" stroke-width=""2"" stroke-linecap=""round""><path d=""M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5""/></svg></button></header>
+<main id=""list""><p class=""empty"">Loading your projects...</p></main>
+<div class=""sheet"" id=""sheet""><div class=""box"" id=""box""></div></div>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s==null?'':s).replace(/[&<>""']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','""':'&quot;',""'"":'&#39;'}[c]));
+const warn=['Unveil','Discard','Take Offline'],go=['Publish','Deploy'];
+const P={ 'Open link':'<path d=""M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5""/>',
+ Commit:'<path d=""M12 17V5M7 10l5-5 5 5M5 20h14""/>', Publish:'<circle cx=""12"" cy=""12"" r=""9""/><path d=""M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18""/>',
+ Deploy:'<circle cx=""12"" cy=""12"" r=""9""/><path d=""M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18""/>', Unveil:'<rect x=""5"" y=""11"" width=""14"" height=""9"" rx=""2""/><path d=""M8 11V7a4 4 0 0 1 7.5-2""/>',
+ Build:'<path d=""M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.4 2.4-2.6-.6-.6-2.6z""/>' };
+const ICON=v=>'<svg viewBox=""0 0 24 24"" fill=""none"" stroke=""currentColor"" stroke-width=""1.8"" stroke-linecap=""round"" stroke-linejoin=""round"">'+(P[v]||'<path d=""M5 4h14v16H5zM8 8h8M8 12h8M8 16h5""/>')+'</svg>';
+const CARET='<svg class=""c"" viewBox=""0 0 10 10"" fill=""none"" stroke=""currentColor"" stroke-width=""1.6""><path d=""M2 3.5l3 3 3-3""/></svg>';
+let DATA=null;
+async function load(){
+  try{const r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw new Error(await r.text());DATA=await r.json();draw(DATA)}
+  catch(e){$('#list').innerHTML='<p class=""empty"">'+esc(e.message||'LaunchWick did not answer. Is the PC awake?')+'</p>'}
+}
+// The same rows as the panel: a dot and the name, then one button per verb, with a menu when a verb has several targets
+function draw(d){
+  let h='';
+  for(const g of d.groups){
+    h+='<h2>'+esc(g.kind)+'</h2>';
+    for(const p of g.projects){
+      const verbs={};
+      for(const a of p.actions)(verbs[a.verb]=verbs[a.verb]||[]).push(a);
+      const order=Object.keys(verbs).sort((x,y)=>verbs[x][0].rank-verbs[y][0].rank||x.localeCompare(y));
+      h+='<div class=""r""><div class=""n""><span class=""dot'+(p.dirty?'':' off')+'""></span>'+esc(p.name)+'</div><div class=""acts"">';
+      for(const v of order){
+        const list=verbs[v],multi=list.length>1;
+        h+='<button aria-label=""'+esc(v)+'"" title=""'+esc(v)+'"" class=""'+(multi?'multi ':'')+(go.includes(v)?'go':warn.includes(v)?'warn':'')+'"" data-p=""'+esc(p.name)+'"" data-v=""'+esc(v)+'"">'+ICON(v)+(multi?CARET:'')+'</button>';
+      }
+      h+='</div></div>';
+    }
+  }
+  $('#list').innerHTML=h||'<p class=""empty"">No projects on the panel yet.</p>';
+}
+function busy(a){return a.changes&&(a.changes.files>0||a.changes.ahead>0)}
+function note(a){if(!a.changes)return'';const c=a.changes,t=[];if(c.files)t.push(c.files+(c.files==1?' file changed':' files changed'));if(c.ahead)t.push(c.ahead+' to push');return t.length?t.join(', '):'Nothing to commit'}
+function actionsOf(p,v){for(const g of DATA.groups)for(const x of g.projects)if(x.name===p)return x.actions.filter(a=>a.verb===v);return[]}
+function sheet(html){$('#box').innerHTML=html;$('#sheet').classList.add('on')}
+function hide(){$('#sheet').classList.remove('on')}
+$('#sheet').addEventListener('click',e=>{if(e.target.id==='sheet')hide()});
+function grow(t){t.style.height='auto';t.style.height=t.scrollHeight+'px'}
+$('#list').addEventListener('click',e=>{
+  const b=e.target.closest('button[data-v]');if(!b)return;
+  const p=b.dataset.p,v=b.dataset.v,list=actionsOf(p,v);
+  if(list.length===1){act(p,list[0]);return}
+  sheet('<h3>'+esc(v)+' '+esc(p)+'</h3><div class=""menu"">'+list.map((a,i)=>'<button data-i=""'+i+'""><span class=""dot'+(busy(a)?'':' off')+'""></span>'+esc(a.label)+'<small>'+esc(note(a))+'</small></button>').join('')+'</div>');
+  document.querySelectorAll('.menu button').forEach(m=>m.onclick=()=>act(p,list[+m.dataset.i]));
+});
+async function act(p,x){
+  const a=x.id,v=x.verb,k=x.kind;
+  if(k==='link'){hide();window.open(x.url,'_blank');return}
+  if(k==='commit'||k==='commit-all'){
+    sheet('<h3>Commit '+esc(p)+'</h3><p class=""state"">Reading the changes...</p>');
+    const r=await fetch('/api/commit?p='+encodeURIComponent(p)+'&a='+a,{cache:'no-store'});
+    if(!r.ok){sheet('<h3>Commit '+esc(p)+'</h3><p class=""state bad"">'+esc(await r.text())+'</p>');return}
+    const d=await r.json();
+    if(!d.repos.length){sheet('<h3>Commit '+esc(p)+'</h3><p class=""state"">Everything is committed and pushed.</p><div class=""row""><button onclick=""hide()"">Close</button></div>');return}
+    let h='<h3>Commit '+esc(p)+'</h3>';
+    for(const r of d.repos){
+      h+='<div class=""repo""><b>'+esc(r.repo)+(r.ahead?' <span class=""state"">'+r.ahead+' to push</span>':'')+'</b>';
+      if(r.files.length){h+='<div class=""files"">'+esc(r.files.join('\n'))+'</div><label>Commit message</label><textarea rows=""1"" data-repo=""'+esc(r.repo)+'"">'+esc(r.message||'')+'</textarea>'}
+      h+='</div>';
+    }
+    h+='<div class=""row""><button class=""primary"" id=""cp"">Commit and push</button><button id=""po"">Push only</button></div>';
+    sheet(h);
+    document.querySelectorAll('textarea').forEach(t=>{grow(t);t.addEventListener('input',()=>grow(t))});
+    const send=pushOnly=>{const m={};document.querySelectorAll('textarea').forEach(t=>m[t.dataset.repo]=t.value);run(p,a,'Commit '+p,{messages:m,pushOnly})};
+    $('#cp').onclick=()=>send(false);$('#po').onclick=()=>send(true);
+    return;
+  }
+  if(!confirm(v+' '+p+'?'+(v==='Unveil'?'\n\nThe full site becomes public, search engines included.':'')))return;
+  run(p,a,v+' '+p,{});
+}
+async function run(p,a,title,extra){
+  sheet('<h3>'+esc(title)+'</h3><p class=""state"" id=""st"">Running on your PC...</p><pre class=""log"" id=""log""></pre><div class=""row""><button id=""cl"">Close</button></div>');
+  $('#cl').onclick=()=>{hide();load()};
+  const r=await fetch('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({p,a},extra))});
+  if(!r.ok){$('#st').className='state bad';$('#st').textContent=await r.text();return}
+  const id=(await r.json()).job;
+  const poll=async()=>{
+    const j=await (await fetch('/api/job?id='+id,{cache:'no-store'})).json();
+    const l=$('#log');if(!l)return;l.textContent=j.log;l.scrollTop=l.scrollHeight;
+    if(j.done){$('#st').className='state '+(j.ok?'ok':'bad');$('#st').textContent=j.ok?'Done.':'Finished with errors, see the log.';return}
+    setTimeout(poll,1000);
+  };
+  poll();
+}
+$('#reload').onclick=load;load();
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()});
+</script></body></html>";
+    }
+
+    // A small QR encoder for the phone address: byte mode, error correction level L, versions 1 to 6
+    static class Qr
+    {
+        static readonly int[] dataWords = { 19, 34, 55, 80, 108, 136 };
+        static readonly int[] ecWords = { 7, 10, 15, 20, 26, 18 };
+        static readonly int[] blocks = { 1, 1, 1, 1, 1, 2 };
+
+        public static bool[,] Encode(string text)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(text);
+            int v = 0;
+            while (v < 6 && 4 + 8 + bytes.Length * 8 > dataWords[v] * 8) v++;
+            if (v == 6) return null;
+            int capacity = dataWords[v];
+
+            List<bool> bits = new List<bool>();
+            Action<int, int> put = (value, n) => { for (int i = n - 1; i >= 0; i--) bits.Add(((value >> i) & 1) == 1); };
+            put(4, 4);
+            put(bytes.Length, 8);
+            foreach (byte b in bytes) put(b, 8);
+            put(0, Math.Min(4, capacity * 8 - bits.Count));
+            while (bits.Count % 8 != 0) bits.Add(false);
+            byte[] data = new byte[capacity];
+            for (int i = 0; i < bits.Count / 8; i++) { int x = 0; for (int j = 0; j < 8; j++) x = (x << 1) | (bits[i * 8 + j] ? 1 : 0); data[i] = (byte)x; }
+            for (int i = bits.Count / 8, k = 0; i < capacity; i++, k++) data[i] = (byte)(k % 2 == 0 ? 0xEC : 0x11);
+
+            // Split into blocks, add Reed-Solomon codewords, interleave
+            int nb = blocks[v], per = capacity / nb, ec = ecWords[v];
+            List<byte[]> dBlocks = new List<byte[]>(), eBlocks = new List<byte[]>();
+            for (int b = 0; b < nb; b++)
+            {
+                byte[] d = new byte[per];
+                Array.Copy(data, b * per, d, 0, per);
+                dBlocks.Add(d);
+                eBlocks.Add(ReedSolomon(d, ec));
+            }
+            List<byte> all = new List<byte>();
+            for (int i = 0; i < per; i++) foreach (byte[] d in dBlocks) all.Add(d[i]);
+            for (int i = 0; i < ec; i++) foreach (byte[] e in eBlocks) all.Add(e[i]);
+
+            int version = v + 1, size = 17 + 4 * version;
+            bool[,] m = new bool[size, size];
+            bool[,] fixedCell = new bool[size, size];
+            Action<int, int, bool> set = (r, c, on) => { m[r, c] = on; fixedCell[r, c] = true; };
+
+            foreach (int[] o in new[] { new[] { 0, 0 }, new[] { 0, size - 7 }, new[] { size - 7, 0 } })
+                for (int r = -1; r <= 7; r++)
+                    for (int c = -1; c <= 7; c++)
+                    {
+                        int rr = o[0] + r, cc = o[1] + c;
+                        if (rr < 0 || cc < 0 || rr >= size || cc >= size) continue;
+                        bool on = r >= 0 && r <= 6 && c >= 0 && c <= 6 && (r == 0 || r == 6 || c == 0 || c == 6 || (r >= 2 && r <= 4 && c >= 2 && c <= 4));
+                        set(rr, cc, on);
+                    }
+            for (int i = 8; i < size - 8; i++) { set(6, i, i % 2 == 0); set(i, 6, i % 2 == 0); }
+            if (version >= 2)
+            {
+                int p = size - 7;
+                for (int r = -2; r <= 2; r++)
+                    for (int c = -2; c <= 2; c++)
+                        set(p + r, p + c, Math.Max(Math.Abs(r), Math.Abs(c)) != 1);
+            }
+            set(size - 8, 8, true);
+            // Reserve the format areas; they are written last
+            for (int i = 0; i < 9; i++) { if (!fixedCell[8, i]) set(8, i, false); if (!fixedCell[i, 8]) set(i, 8, false); }
+            for (int i = 0; i < 8; i++) { set(8, size - 1 - i, false); if (!fixedCell[size - 1 - i, 8]) set(size - 1 - i, 8, false); }
+
+            // Data in the zigzag order, with mask 0
+            int bit = 0, total = all.Count * 8;
+            bool up = true;
+            for (int col = size - 1; col > 0; col -= 2)
+            {
+                if (col == 6) col--;
+                for (int k = 0; k < size; k++)
+                {
+                    int r = up ? size - 1 - k : k;
+                    for (int dc = 0; dc < 2; dc++)
+                    {
+                        int c = col - dc;
+                        if (fixedCell[r, c]) continue;
+                        bool on = bit < total && ((all[bit / 8] >> (7 - bit % 8)) & 1) == 1;
+                        bit++;
+                        m[r, c] = on ^ ((r + c) % 2 == 0);
+                    }
+                }
+                up = !up;
+            }
+
+            // Format information: level L (01), mask 0
+            int fmt = 1 << 3;
+            int rem = fmt << 10;
+            for (int i = 14; i >= 10; i--) if (((rem >> i) & 1) == 1) rem ^= 0x537 << (i - 10);
+            int f = ((fmt << 10) | rem) ^ 0x5412;
+            Func<int, bool> fb = i => ((f >> i) & 1) == 1;
+            for (int i = 0; i <= 5; i++) m[8, i] = fb(14 - i);
+            m[8, 7] = fb(8); m[8, 8] = fb(7); m[7, 8] = fb(6);
+            for (int i = 9; i <= 14; i++) m[14 - i, 8] = fb(14 - i);
+            for (int i = 0; i <= 7; i++) m[size - 1 - i, 8] = fb(14 - i);
+            for (int i = 8; i <= 14; i++) m[8, size - 15 + i] = fb(14 - i);
+            return m;
+        }
+
+        static byte[] ReedSolomon(byte[] data, int n)
+        {
+            int[] exp = new int[512], log = new int[256];
+            int x = 1;
+            for (int i = 0; i < 255; i++) { exp[i] = x; log[x] = i; x <<= 1; if (x >= 256) x ^= 0x11D; }
+            for (int i = 255; i < 512; i++) exp[i] = exp[i - 255];
+            int[] gen = { 1 };
+            for (int i = 0; i < n; i++)
+            {
+                int[] next = new int[gen.Length + 1];
+                for (int j = 0; j < gen.Length; j++)
+                {
+                    next[j] ^= gen[j];
+                    if (gen[j] != 0) next[j + 1] ^= exp[log[gen[j]] + i];
+                }
+                gen = next;
+            }
+            int[] r = new int[n];
+            foreach (byte d in data)
+            {
+                int factor = d ^ r[0];
+                Array.Copy(r, 1, r, 0, n - 1);
+                r[n - 1] = 0;
+                if (factor != 0) for (int j = 0; j < n; j++) r[j] ^= exp[log[gen[j + 1]] + log[factor]];
+            }
+            return r.Select(b => (byte)b).ToArray();
+        }
+
+        // The code as a picture, with the quiet zone around it
+        // Whole pixels per module, as large as fits the box, so the camera sees sharp squares
+        public static Bitmap Picture(string text, int box, Color dark, Color light)
+        {
+            bool[,] m = Encode(text);
+            if (m == null) return null;
+            int n = m.GetLength(0), q = 4, scale = Math.Max(1, box / (n + 2 * q));
+            Bitmap b = new Bitmap((n + 2 * q) * scale, (n + 2 * q) * scale);
+            using (Graphics g = Graphics.FromImage(b))
+            using (SolidBrush ink = new SolidBrush(dark))
+            {
+                g.Clear(light);
+                for (int r = 0; r < n; r++) for (int c = 0; c < n; c++) if (m[r, c]) g.FillRectangle(ink, (c + q) * scale, (r + q) * scale, scale, scale);
+            }
+            return b;
         }
     }
 
