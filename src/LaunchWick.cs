@@ -172,7 +172,7 @@ namespace LaunchWick
             { "Publish", "\uE774" },      // globe
             { "Deploy", "\uE774" },
             { "Unveil", "\uE785" },       // unlock
-            { "Access", "\uE8D7" },       // key
+            { "Access", "\uE72E" },       // lock
             { "Set Password", "\uE8D7" },
             { "Take Offline", "\uE7E8" }, // power
             { "Build", "\uE90F" },        // wrench
@@ -814,9 +814,10 @@ namespace LaunchWick
             {
                 bool branches = Git(folder, "rev-parse --verify --quiet refs/heads/develop") != null && Git(folder, "rev-parse --verify --quiet refs/heads/main") != null;
                 if (branches) list.Add(new ActionItem { Verb = "Publish", Label = project, Builtin = "publish", Repo = folder });
-                if (UsesUnlockCode(folder)) list.Add(new ActionItem { Verb = "Access", Label = project, Builtin = "access", Repo = folder });
-                if (branches && File.Exists(System.IO.Path.Combine(folder, FlagsFile))) list.Add(new ActionItem { Verb = "Unveil", Label = project, Builtin = "unveil", Repo = folder });
             }
+            // One button sets who gets in: a password, everyone (the site is unveiled), or no one
+            if ((kind == "Websites" || kind == "Web apps") && UsesUnlockCode(folder))
+                list.Add(new ActionItem { Verb = "Access", Label = project, Builtin = "access", Repo = folder });
             // The live address of a site or web app
             if (kind == "Websites" || kind == "Web apps")
             {
