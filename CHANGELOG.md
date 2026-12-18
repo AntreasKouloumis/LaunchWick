@@ -1,0 +1,14 @@
+# Changelog
+
+## 0.1.0
+
+First public release.
+
+- One always-on-top panel for every project in a folder, sorted into Suites, Websites, Games, Web apps and Other.
+- Built-in buttons by kind: Open in Unity or Unreal, Run, Commit, Discard, Publish, Access, Unveil, Deploy and Take offline.
+- Open link for websites and web apps, from Astro's site setting or the worker's route.
+- Apps: Android, iOS, Flutter and React Native projects, opened in Android Studio, with Run for Flutter and React Native.
+- Your own bats in a project's `Controls` folder become buttons too.
+- Status dot per project for uncommitted files and unpushed commits.
+- Seven themes, corner placement, section order, Start with Windows.
+- Installs itself for the current user, with a Start Menu entry and an uninstaller in Settings > Apps.

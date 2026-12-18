@@ -1,0 +1,82 @@
+<p align="center"><img src="assets/icon.png" width="96" alt="LaunchWick"></p>
+
+# LaunchWick
+
+A small panel that stays on top of your windows and ships every project in one folder. Open a game in Unity or Unreal, commit, discard, publish a site or deploy a worker, each in one click.
+
+**Every project, one spark from launch.** Part of [OpusGrade](https://github.com/AntreasKouloumis/OpusGrade).
+
+## Download
+
+**[Download LaunchWick.exe](https://github.com/AntreasKouloumis/LaunchWick/releases/latest/download/LaunchWick.exe)** for Windows 10 and 11.
+
+Run it and click **Install**. It installs for you only, with no admin rights, adds a Start Menu entry and shows up in **Settings > Apps** with an uninstaller. Running a newer exe later updates it.
+
+The exe is not code signed yet, so Windows may show "Windows protected your PC". Click **More info**, then **Run anyway**.
+
+## How it works
+
+Point LaunchWick at the folder that holds your projects. Every folder inside it becomes a row, sorted into a kind, and each kind gets its own buttons. LaunchWick guesses the kind from what is in the folder; change it in **Settings**.
+
+| Kind | What LaunchWick looks for | Buttons |
+|---|---|---|
+| Suites | a folder with two or more git repos | Open, Commit and Discard for each repo, or all of them at once |
+| Websites | a git repo with a Cloudflare `wrangler` config | Open link, Run, Commit, Discard, Publish, Access, Unveil |
+| Games | a Unity or Unreal project | Open in its engine, Commit, Discard |
+| Apps | an Android, iOS, Flutter or React Native project | Open in Android Studio, Run, Commit, Discard |
+| Web apps | a Cloudflare worker that is not a git repo | Open link, Run, Deploy, Take offline |
+| Other | any other git repo | Commit, Discard, and Run when it has a dev script |
+
+A button only shows when the folder supports it. Run needs a `dev` script in `package.json`; Publish needs `develop` and `main` branches.
+
+## Buttons
+
+| Button | What it does |
+|---|---|
+| Open link | Opens the live site in your browser. The address comes from Astro's `site` setting, a `homepage` in `package.json`, or the worker's route or custom domain. |
+| Open app | Opens an Android project in Android Studio; for Flutter and React Native, their `android` folder. iOS projects need Xcode on a Mac, so they get Commit and Discard only. |
+| Open | Opens a Unity project in the editor version it asks for, found where Unity Hub installs editors. If that version is missing, Unity Hub opens. Unreal projects open through Windows, which picks the right engine. |
+| Commit | Asks for a message, then commits everything and pushes, in a console you can watch. Leave the message empty to push only. |
+| Discard | Lists every uncommitted change, then puts the repo back to its last commit. New files are only deleted when you tick the box. |
+| Run | `npm install`, then `npm run dev`. |
+| Publish | Merges `develop` into `main` and pushes. `main` keeps its own `src/data/flags.ts`, so a locked site stays locked. |
+| Access | Sets who can see a site: visitors need a code, everyone gets in, or no one does. Saved as the worker's `UNLOCK_CODE` secret with wrangler, live at once. |
+| Unveil | Merges `develop` into `main` and sets `unveiled = true` in `src/data/flags.ts`, after you confirm. |
+| Deploy | `wrangler deploy`. |
+| Take offline | `wrangler delete`, after you confirm. |
+
+The dot before each name turns amber when a repo has uncommitted files or unpushed commits. Hover it for the counts.
+
+## Your own buttons
+
+Put a bat in a `Controls` folder inside a project and it becomes a button. Its name decides the icon: `Run`, `Build`, `Commit`, `Publish`, `Deploy` or any other name. Where a bat does the same job as a built-in button, the built-in one shows. LaunchWick picks up new bats while it runs.
+
+To keep `Controls` out of a repo without touching its `.gitignore`, add `Controls/` to `.git/info/exclude`.
+
+## The website setup
+
+Publish, Access and Unveil follow one setup: work happens on `develop`, the live site deploys from `main`, the Cloudflare worker reads an `UNLOCK_CODE` secret to lock the site (`OPEN` lets everyone in, `CLOSED` keeps everyone out), and `src/data/flags.ts` holds `export const unveiled = false;` until launch.
+
+## Settings
+
+Right-click the header or click the gear for:
+
+- **Theme:** Default, Darcula, Dark Modern, Dracula, Nord, Catppuccin Mocha, Solarized Light.
+- **Position:** a corner of the screen, or Free: wherever you drag it.
+- **Sections:** the order of the kinds on the panel.
+- **Projects:** which folders show, and the kind of each.
+- **Start with Windows.**
+
+Right-click a project to move it or open its folder.
+
+## Build from source
+
+LaunchWick is one C# file. `build.bat` compiles it with the C# compiler that ships with Windows (.NET Framework 4.8), so there is nothing to install. It then starts the new exe, which installs or updates itself.
+
+## Uninstall
+
+**Settings > Apps > LaunchWick > Uninstall.** Your projects and bats stay where they are.
+
+## License
+
+MIT. Made by [Antreas Kouloumis](https://www.antreaskouloumis.com).
