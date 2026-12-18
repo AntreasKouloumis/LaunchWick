@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0
+
+- A simpler icon: one flame in one colour.
+- Committing all repos of a suite gives each repo its own file list and its own suggested message.
+- The commit message box wraps and grows, so a long message shows in full.
+
 ## 0.1.0
 
 First public release.
