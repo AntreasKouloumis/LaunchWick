@@ -401,22 +401,15 @@ namespace LaunchWick
             }
         }
 
-        // The LaunchWick flame: a wick with a flame leaning into the launch
+        // The LaunchWick flame, leaning into the launch
         public static void DrawFlame(Graphics g, Rectangle r, Color flame, Color core, Color wick)
         {
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             float S = Math.Min(r.Width, r.Height), x0 = r.X + (r.Width - S) / 2, y0 = r.Y + (r.Height - S) / 2;
-            using (System.Drawing.Drawing2D.GraphicsPath outer = FlameShape(x0, y0, S, 0.5f, 0.80f, 0.44f, 0.66f, 0.06f))
-            using (System.Drawing.Drawing2D.GraphicsPath inner = FlameShape(x0, y0, S, 0.5f, 0.75f, 0.18f, 0.30f, 0.02f))
+            // One shape in one colour, the same flame as the app icon
+            using (System.Drawing.Drawing2D.GraphicsPath outer = FlameShape(x0, y0, S, 0.47f, 0.88f, 0.48f, 0.78f, 0.13f))
             using (SolidBrush fb = new SolidBrush(flame))
-            using (SolidBrush cb = new SolidBrush(core))
-            using (SolidBrush wb = new SolidBrush(wick))
-            {
                 g.FillPath(fb, outer);
-                g.FillPath(cb, inner);
-                float w = Math.Max(1.5f, S / 13f);
-                g.FillRectangle(wb, x0 + S * 0.5f - w / 2, y0 + S * 0.71f, w, S * 0.15f);
-            }
         }
 
         static System.Drawing.Drawing2D.GraphicsPath FlameShape(float x0, float y0, float S, float cx, float by, float w, float h, float lean)
@@ -1428,8 +1421,11 @@ namespace LaunchWick
 
         static MessageField Plain(string text, Action enter)
         {
-            TextBox box = new TextBox { Text = text, Width = Look.S(420), BorderStyle = BorderStyle.FixedSingle, BackColor = Look.Paper2, ForeColor = Look.Ink };
+            TextBox box = new TextBox { Text = text, Width = Look.S(420), Multiline = true, WordWrap = true, BorderStyle = BorderStyle.FixedSingle, BackColor = Look.Paper2, ForeColor = Look.Ink };
             box.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; enter(); } };
+            EventHandler grow = (s, e) => box.Height = Fit(box.Text, box.Font, box.Width - Look.S(8));
+            box.TextChanged += grow;
+            grow(null, null);
             MessageField f = new MessageField { Control = box };
             f.Get = () => box.Text;
             f.Set = t => box.Text = t;
@@ -1455,14 +1451,21 @@ namespace LaunchWick
             box.SelectionBrush = Brush(Look.Accent);
             box.BorderBrush = Brush(Look.Line);
             box.BorderThickness = new System.Windows.Thickness(1);
-            box.Padding = new System.Windows.Thickness(2, 0, 2, 0);
-            box.VerticalContentAlignment = System.Windows.VerticalAlignment.Center;
+            box.Padding = new System.Windows.Thickness(2, 2, 2, 2);
+            box.TextWrapping = System.Windows.TextWrapping.Wrap;
+            box.VerticalContentAlignment = System.Windows.VerticalAlignment.Top;
             box.KeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Enter) { e.Handled = true; enter(); } };
 
             System.Windows.Forms.Integration.ElementHost host = new System.Windows.Forms.Integration.ElementHost();
             host.Size = new Size(Look.S(420), Math.Max(Look.InputHeight, Look.S(26)));
             host.BackColor = Look.Paper2;
             host.Child = box;
+            // The box grows a line at a time, so a long suggestion is visible at once
+            Font measure = new Font("Segoe UI", 9f);
+            Action grow = () => host.Height = Math.Max(Look.InputHeight, Fit(box.Text, measure, host.Width - Look.S(12)));
+            box.TextChanged += (s, e) => grow();
+            host.Disposed += (s, e) => measure.Dispose();
+            grow();
 
             MessageField f = new MessageField { Control = host };
             f.Get = () => box.Text;
@@ -1470,6 +1473,15 @@ namespace LaunchWick
             f.Focus = () => { host.Focus(); box.Focus(); box.SelectAll(); };
             return f;
 #endif
+        }
+
+        // The height that shows the whole text wrapped at this width, up to six lines
+        static int Fit(string text, Font font, int width)
+        {
+            int line = TextRenderer.MeasureText("Ag", font).Height;
+            Size size = TextRenderer.MeasureText(string.IsNullOrEmpty(text) ? "Ag" : text, font, new Size(Math.Max(10, width), int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
+            int lines = Math.Max(1, Math.Min(6, (size.Height + line - 1) / line));
+            return lines * line + Look.S(8);
         }
 
 #if !NO_WPF
@@ -1482,56 +1494,83 @@ namespace LaunchWick
 
     class CommitDialog : Dialog
     {
-        MessageField message;
-        public string Message { get { return message.Get().Trim(); } }
+        // One message per repo with changes, each suggested from that repo's own files
+        readonly Dictionary<string, MessageField> messages = new Dictionary<string, MessageField>(StringComparer.OrdinalIgnoreCase);
+        bool pushOnly;
+
+        public string MessageFor(string repo)
+        {
+            MessageField f;
+            return !pushOnly && messages.TryGetValue(repo, out f) ? f.Get().Trim() : "";
+        }
 
         public CommitDialog(string name, List<string> repos) : base("Commit " + name)
         {
-            // What goes into the commit, per repo, the way a git client lists it before you write the message
-            Changes changes = new Changes();
-            List<string> lines = new List<string>();
+            bool suite = repos.Count > 1;
+            int files = 0, ahead = 0;
+            FlowLayoutPanel sections = UI.Strip(FlowDirection.TopDown);
+            MessageField first = null;
             foreach (string r in repos)
             {
                 Changes c = Projects.RepoChanges(r);
-                changes.Files += c.Files;
-                changes.Ahead += c.Ahead;
                 string status = Projects.Git(r, "status --porcelain") ?? "";
-                string[] files = status.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd(new[] { '\r' })).ToArray();
-                if (files.Length == 0 && c.Ahead == 0) continue;
-                if (repos.Count > 1) lines.Add(Path.GetFileName(r) + (c.Ahead > 0 ? "   (" + c.Ahead + " to push)" : ""));
-                foreach (string l in files) lines.Add((repos.Count > 1 ? "  " : "") + Kind(l) + l.Substring(Math.Min(3, l.Length)));
+                string[] lines = status.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd(new[] { '\r' })).ToArray();
+                if (lines.Length == 0 && c.Ahead == 0) continue;
+                files += lines.Length;
+                ahead += c.Ahead;
+
+                // In a suite, each repo gets its own heading, file list and message
+                if (suite)
+                {
+                    Label h = UI.Text(Path.GetFileName(r) + (c.Ahead > 0 ? "   " + c.Ahead + " to push" : ""), Look.Body, Look.Ink);
+                    h.Margin = Look.P(0, sections.Controls.Count == 0 ? 0 : 18, 0, 6);
+                    sections.Controls.Add(h);
+                }
+                if (lines.Length > 0)
+                {
+                    TextBox list = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, WordWrap = false, BorderStyle = BorderStyle.FixedSingle, BackColor = Look.Paper2, ForeColor = Look.Ink, Width = Look.S(420), Height = Look.S(Math.Min(suite ? 110 : 200, 24 + lines.Length * 15)) };
+                    list.Text = string.Join("\r\n", lines.Select(l => Kind(l) + l.Substring(Math.Min(3, l.Length))));
+                    list.TabStop = false;
+                    list.Margin = Look.P(0, 0, 0, 8);
+                    sections.Controls.Add(list);
+                    list.Select(0, 0);
+
+                    sections.Controls.Add(Heading("Commit message", false));
+                    sections.Controls[sections.Controls.Count - 1].Margin = Look.P(0, 2, 0, 6);
+                    MessageField m = MessageField.Create(CommitSuggestion.For(new[] { r }), () => DialogResult = DialogResult.OK);
+                    messages[r] = m;
+                    sections.Controls.Add(m.Control);
+                    if (first == null) first = m;
+                }
             }
 
             List<string> parts = new List<string>();
-            if (changes.Files > 0) parts.Add(changes.Files + (changes.Files == 1 ? " file changed" : " files changed"));
-            if (changes.Ahead > 0) parts.Add(changes.Ahead + (changes.Ahead == 1 ? " commit not pushed" : " commits not pushed"));
+            if (files > 0) parts.Add(files + (files == 1 ? " file changed" : " files changed"));
+            if (ahead > 0) parts.Add(ahead + (ahead == 1 ? " commit not pushed" : " commits not pushed"));
             Body.Controls.Add(Heading(parts.Count > 0 ? string.Join(", ", parts) : "Nothing to commit", true));
 
-            if (lines.Count > 0)
+            // Many repos scroll inside the dialog, so it never grows past the screen
+            sections.PerformLayout();
+            int most = Look.S(520);
+            if (sections.PreferredSize.Height > most)
             {
-                TextBox list = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, WordWrap = false, BorderStyle = BorderStyle.FixedSingle, BackColor = Look.Paper2, ForeColor = Look.Ink, Width = Look.S(420), Height = Look.S(Math.Min(200, 24 + lines.Count * 15)) };
-                list.Text = string.Join("\r\n", lines);
-                list.TabStop = false;
-                list.Margin = Look.P(0, 0, 0, 10);
-                Body.Controls.Add(list);
-                list.Select(0, 0);
+                Panel scroll = new Panel { AutoScroll = true, Size = new Size(sections.PreferredSize.Width + SystemInformation.VerticalScrollBarWidth + Look.S(4), most), Margin = Padding.Empty };
+                sections.Location = Point.Empty;
+                scroll.Controls.Add(sections);
+                Body.Controls.Add(scroll);
             }
-            Body.Controls.Add(Heading("Commit message", lines.Count == 0));
-
-            // Suggested from the changes; edit it, or commit it as it is
-            message = MessageField.Create(CommitSuggestion.For(repos), () => DialogResult = DialogResult.OK);
-            Body.Controls.Add(message.Control);
+            else Body.Controls.Add(sections);
 
             Button commit = UI.TextButton("Commit and push", true);
             commit.DialogResult = DialogResult.OK;
             Button push = UI.TextButton("Push only", false);
-            push.Click += (s, e) => { message.Set(""); DialogResult = DialogResult.OK; };
+            push.Click += (s, e) => { pushOnly = true; DialogResult = DialogResult.OK; };
             Button cancel = UI.TextButton("Cancel", false);
             cancel.DialogResult = DialogResult.Cancel;
             Body.Controls.Add(Buttons(commit, push, cancel));
             AcceptButton = commit;
             CancelButton = cancel;
-            Shown += delegate { message.Focus(); };
+            if (first != null) Shown += delegate { first.Focus(); };
         }
 
         static string Kind(string porcelain)
@@ -2286,7 +2325,7 @@ namespace LaunchWick
                     {
                         CommitDialog d = new CommitDialog(Path.GetFileName(a.Repo), new List<string> { a.Repo });
                         if (d.ShowDialog(this) != DialogResult.OK) return;
-                        Scripts.Open("Commit " + Path.GetFileName(a.Repo), Scripts.CommitBlock(a.Repo, d.Message));
+                        Scripts.Open("Commit " + Path.GetFileName(a.Repo), Scripts.CommitBlock(a.Repo, d.MessageFor(a.Repo)));
                         break;
                     }
                     case "commit-all":
@@ -2301,7 +2340,7 @@ namespace LaunchWick
                             bool dirty = !string.IsNullOrEmpty(status);
                             string ahead = Projects.Git(r, "rev-list --count @{u}..HEAD");
                             bool unpushed = ahead != null && ahead.Trim() != "0";
-                            if (dirty || unpushed) body.Append(Scripts.CommitBlock(r, dirty ? d.Message : null));
+                            if (dirty || unpushed) body.Append(Scripts.CommitBlock(r, dirty ? d.MessageFor(r) : null));
                         }
                         if (body.Length == 0) { UI.Say(this, "Every " + project + " repo is committed and pushed."); return; }
                         Scripts.Open("Commit " + project, body.ToString());
