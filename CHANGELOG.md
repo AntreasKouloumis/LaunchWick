@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.6
+
+- Folded, the panel shows only unfold and close, and is just as wide as its name and those two buttons.
+- Bar button tooltips match RibbonFeed: Reload, Settings, Fold, Unfold, Close LaunchWick.
+
 ## 0.3.5
 
 - The phone remote shows the new firework icon in its header, browser tab and home screen icon.

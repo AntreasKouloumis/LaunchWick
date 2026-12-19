@@ -321,7 +321,7 @@ namespace LaunchWick
 
     static class Brand
     {
-        public const string Version = "0.3.5";
+        public const string Version = "0.3.6";
         public const string Author = "Antreas Kouloumis";
         public const string Site = "https://www.antreaskouloumis.com";
 
@@ -1771,7 +1771,7 @@ namespace LaunchWick
         static readonly string[] filled = { "Publish", "Deploy" };
         static readonly string[] warning = { "Unveil", "Take Offline", "Discard" };
         static readonly int[] pad = { 16, 14, 14, 14 }; // left, top, right, bottom
-        const int FoldedWidth = 280, FoldedHeight = 32;  // shared by the OpusGrade desktop apps when folded
+        const int FoldedHeight = 32;  // shared by the OpusGrade desktop apps when folded
 
         public MainPanel()
         {
@@ -1876,9 +1876,9 @@ namespace LaunchWick
             mark.Margin = Look.P(0, 3, 0, 0);
             title = UI.Text(Program.Name, Look.Bold, Look.Ink);
             title.Margin = Look.P(3, 5, 8, 0);
-            reload = UI.IconButton(Glyph.Reload, "Reload: read the bats and repo status again");
-            settings = UI.IconButton(Glyph.Settings, "Settings: theme, position, sections and projects");
-            collapse = UI.IconButton(state.Collapsed ? Glyph.Up : Glyph.Down, state.Collapsed ? "Show the buttons" : "Hide the buttons");
+            reload = UI.IconButton(Glyph.Reload, "Reload");
+            settings = UI.IconButton(Glyph.Settings, "Settings");
+            collapse = UI.IconButton(state.Collapsed ? Glyph.Up : Glyph.Down, state.Collapsed ? "Unfold" : "Fold");
             close = UI.IconButton(Glyph.Close, "Close LaunchWick");
             close.FlatAppearance.MouseOverBackColor = Look.CloseHover;
             left.Controls.AddRange(new Control[] { mark, title, reload });
@@ -1913,8 +1913,9 @@ namespace LaunchWick
         void Fit()
         {
             header.Margin = Look.P(0, 0, 0, state.Collapsed ? 0 : 10);
-            // Collapsed, the panel is as wide as a folded RibbonFeed tab, so the OpusGrade desktop apps line up
-            header.MinimumSize = new Size(state.Collapsed ? Look.S(FoldedWidth - pad[0] - pad[2]) : 0, 0);
+            // Collapsed, the tab keeps only the name, unfold and close, and is just as wide as they are
+            reload.Visible = !state.Collapsed;
+            settings.Visible = !state.Collapsed;
             grid.Visible = !state.Collapsed;
             stack.PerformLayout();
             Size size = stack.PreferredSize;
@@ -1971,7 +1972,7 @@ namespace LaunchWick
             {
                 state.Collapsed = value;
                 collapse.Text = value ? Glyph.Up : Glyph.Down;
-                UI.Tips.SetToolTip(collapse, value ? "Show the buttons" : "Hide the buttons");
+                UI.Tips.SetToolTip(collapse, value ? "Unfold" : "Fold");
             });
             SaveState();
         }
