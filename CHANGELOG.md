@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.5
+
+- The phone remote shows the new firework icon in its header, browser tab and home screen icon.
+
 ## 0.3.4
 
 - New app icon: the LaunchWick firework, on the panel, the exe, the Start Menu and the phone remote.

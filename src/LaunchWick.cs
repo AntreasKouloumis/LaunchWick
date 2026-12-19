@@ -321,7 +321,7 @@ namespace LaunchWick
 
     static class Brand
     {
-        public const string Version = "0.3.4";
+        public const string Version = "0.3.5";
         public const string Author = "Antreas Kouloumis";
         public const string Site = "https://www.antreaskouloumis.com";
 
@@ -3089,6 +3089,7 @@ namespace LaunchWick
             Dictionary<string, string> q = Query(path);
             if (method == "GET" && (bare == "/" || bare == "/index.html")) { Send(s, 200, "text/html; charset=utf-8", Page.Html); return; }
             if (method == "GET" && bare == "/icon.png") { Send(s, 200, "image/png", Page.Icon()); return; }
+            if (method == "GET" && bare == "/mark.png") { Send(s, 200, "image/png", Page.Mark()); return; }
             if (method == "GET" && bare == "/manifest.json") { Send(s, 200, "application/manifest+json", Page.Manifest); return; }
             if (method == "GET" && bare == "/api/state") { Json(s, StateJson()); return; }
             if (method == "GET" && bare == "/api/commit")
@@ -3401,9 +3402,21 @@ namespace LaunchWick
     // The phone page: the panel's sections and buttons, in one file with no outside requests
     static class Page
     {
-        public const string Manifest = "{\"name\":\"LaunchWick\",\"short_name\":\"LaunchWick\",\"start_url\":\"/\",\"display\":\"standalone\",\"background_color\":\"#0e1319\",\"theme_color\":\"#0e1319\",\"icons\":[{\"src\":\"/icon.png\",\"sizes\":\"192x192\",\"type\":\"image/png\"}]}";
+        public const string Manifest = "{\"name\":\"LaunchWick\",\"short_name\":\"LaunchWick\",\"start_url\":\"/\",\"display\":\"standalone\",\"background_color\":\"#0e1319\",\"theme_color\":\"#0e1319\",\"icons\":[{\"src\":\"/icon.png?v=0.3.5\",\"sizes\":\"192x192\",\"type\":\"image/png\"}]}";
 
-        // The app icon, drawn the way the panel draws it
+        // The app icon on a see-through ground, for the page header and the browser tab
+        public static byte[] Mark()
+        {
+            using (Bitmap b = new Bitmap(96, 96))
+            using (Graphics g = Graphics.FromImage(b))
+            {
+                g.Clear(Color.Transparent);
+                Brand.DrawFlame(g, new Rectangle(0, 0, 96, 96), Color.FromArgb(83, 210, 199), Color.Empty, Color.Empty);
+                using (MemoryStream m = new MemoryStream()) { b.Save(m, System.Drawing.Imaging.ImageFormat.Png); return m.ToArray(); }
+            }
+        }
+
+        // The app icon for the home screen, drawn the way the panel draws it
         public static byte[] Icon()
         {
             using (Bitmap b = new Bitmap(192, 192))
@@ -3418,12 +3431,13 @@ namespace LaunchWick
         public const string Html = @"<!DOCTYPE html><html lang=""en""><head><meta charset=""utf-8"">
 <meta name=""viewport"" content=""width=device-width,initial-scale=1,viewport-fit=cover"">
 <meta name=""theme-color"" content=""#0e1319""><meta name=""apple-mobile-web-app-capable"" content=""yes"">
-<link rel=""manifest"" href=""/manifest.json""><link rel=""apple-touch-icon"" href=""/icon.png""><title>LaunchWick</title>
+<link rel=""manifest"" href=""/manifest.json""><link rel=""apple-touch-icon"" href=""/icon.png?v=0.3.5""><link rel=""icon"" type=""image/png"" href=""/mark.png?v=0.3.5""><title>LaunchWick</title>
 <style>
 :root{--paper:#0e1319;--paper2:#161d25;--line:#26303b;--ink:#e4eaf0;--muted:#8592a0;--accent:#53d2c7;--amber:#f0b44c;--danger:#e8735e}
 *{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.4 'Segoe UI',system-ui,sans-serif;padding:env(safe-area-inset-top) 0 calc(env(safe-area-inset-bottom) + 24px)}
 header{display:flex;align-items:center;gap:10px;padding:18px 18px 6px}header h1{font-size:20px;margin:0;flex:1}
-header svg{width:22px;height:22px}button{font:inherit;color:inherit;cursor:pointer}
+header svg{width:22px;height:22px}
+header .mark{width:24px;height:24px}button{font:inherit;color:inherit;cursor:pointer}
 .ghost{background:none;border:1px solid var(--line);border-radius:10px;padding:8px 12px}
 main{margin:4px 10px 0;background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:6px 10px 10px}
 h2{font-size:12px;font-weight:500;color:var(--muted);margin:10px 4px 2px}
@@ -3450,7 +3464,7 @@ pre.log{background:var(--paper2);border:1px solid var(--line);border-radius:10px
 .state{color:var(--muted);margin:0 0 10px}.state.ok{color:var(--accent)}.state.bad{color:var(--danger)}
 .empty{color:var(--muted);margin:30px 18px}
 </style></head><body>
-<header style=""padding:12px 18px 6px""><svg viewBox=""0 0 24 24""><path fill=""#53d2c7"" d=""M11.3 21.1c-3.3 0-5.6-2.3-5.6-5.4 0-2.6 1.6-4.4 3.4-6.2 1.8-1.8 3.7-3.6 4.6-7.3.9 2.6 1.6 5 1.9 7.5.4 2.9.4 5.6-.3 7.5-.8 2.4-2.1 3.9-4 3.9z""/></svg><h1>LaunchWick</h1><button class=""ghost"" id=""reload"" aria-label=""Refresh"" style=""border:0;padding:6px""><svg viewBox=""0 0 24 24"" fill=""none"" stroke=""#8592a0"" stroke-width=""2"" stroke-linecap=""round""><path d=""M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5""/></svg></button></header>
+<header style=""padding:12px 18px 6px""><img class=""mark"" src=""/mark.png?v=0.3.5"" alt=""""><h1>LaunchWick</h1><button class=""ghost"" id=""reload"" aria-label=""Refresh"" style=""border:0;padding:6px""><svg viewBox=""0 0 24 24"" fill=""none"" stroke=""#8592a0"" stroke-width=""2"" stroke-linecap=""round""><path d=""M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5""/></svg></button></header>
 <main id=""list""><p class=""empty"">Loading your projects...</p></main>
 <div class=""sheet"" id=""sheet""><div class=""box"" id=""box""></div></div>
 <script>
