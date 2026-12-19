@@ -1771,7 +1771,8 @@ namespace LaunchWick
         static readonly string[] filled = { "Publish", "Deploy" };
         static readonly string[] warning = { "Unveil", "Take Offline", "Discard" };
         static readonly int[] pad = { 16, 14, 14, 14 }; // left, top, right, bottom
-        const int FoldedHeight = 32;  // shared by the OpusGrade desktop apps when folded
+        // Folded size shared by the OpusGrade desktop apps: mark, name, unfold and close come to about 190, rounded up to 200
+        const int FoldedWidth = 200, FoldedHeight = 32;
 
         public MainPanel()
         {
@@ -1913,9 +1914,10 @@ namespace LaunchWick
         void Fit()
         {
             header.Margin = Look.P(0, 0, 0, state.Collapsed ? 0 : 10);
-            // Collapsed, the tab keeps only the name, unfold and close, and is just as wide as they are
+            // Collapsed, the tab keeps only the name, unfold and close, at the width a folded RibbonFeed has
             reload.Visible = !state.Collapsed;
             settings.Visible = !state.Collapsed;
+            header.MinimumSize = new Size(state.Collapsed ? Look.S(FoldedWidth - pad[0] - pad[2]) : 0, 0);
             grid.Visible = !state.Collapsed;
             stack.PerformLayout();
             Size size = stack.PreferredSize;

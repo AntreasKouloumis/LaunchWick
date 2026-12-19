@@ -2,7 +2,7 @@
 
 ## 0.3.6
 
-- Folded, the panel shows only unfold and close, and is just as wide as its name and those two buttons.
+- Folded, the panel shows only unfold and close, in a 200 px tab, the same width as a folded RibbonFeed.
 - Bar button tooltips match RibbonFeed: Reload, Settings, Fold, Unfold, Close LaunchWick.
 
 ## 0.3.5
