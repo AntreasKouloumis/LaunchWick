@@ -21,7 +21,7 @@ if not defined CI_BUILD (
 )
 rem The commit box uses WPF for its spell check; those assemblies live in the framework's WPF folder
 for %%d in ("%CSC%") do set "NETDIR=%%~dpd"
-"%CSC%" /nologo /target:winexe /optimize+ /win32icon:assets\LaunchWick.ico /out:LaunchWick.exe /lib:"%NETDIR%WPF" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:WindowsFormsIntegration.dll /r:PresentationFramework.dll /r:PresentationCore.dll /r:WindowsBase.dll /r:System.Xaml.dll src\LaunchWick.cs
+"%CSC%" /nologo /target:winexe /optimize+ /win32icon:assets\LaunchWick.ico /resource:assets\icon.png,icon.png /out:LaunchWick.exe /lib:"%NETDIR%WPF" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:WindowsFormsIntegration.dll /r:PresentationFramework.dll /r:PresentationCore.dll /r:WindowsBase.dll /r:System.Xaml.dll src\LaunchWick.cs
 if errorlevel 1 (
   echo.
   echo The build failed, see the messages above.

@@ -321,7 +321,7 @@ namespace LaunchWick
 
     static class Brand
     {
-        public const string Version = "0.3.3";
+        public const string Version = "0.3.4";
         public const string Author = "Antreas Kouloumis";
         public const string Site = "https://www.antreaskouloumis.com";
 
@@ -403,11 +403,43 @@ namespace LaunchWick
             }
         }
 
-        // The LaunchWick flame, leaning into the launch
+        // The app icon, built into the exe from assets/icon.png
+        static Image appIcon;
+        static bool appIconTried;
+        public static Image AppIcon
+        {
+            get
+            {
+                if (!appIconTried)
+                {
+                    appIconTried = true;
+                    try
+                    {
+                        using (Stream s = typeof(Brand).Assembly.GetManifestResourceStream("icon.png"))
+                            if (s != null) using (Image i = Image.FromStream(s)) appIcon = new Bitmap(i);
+                    }
+                    catch { appIcon = null; }
+                }
+                return appIcon;
+            }
+        }
+
+        static bool DrawAppIcon(Graphics g, float x0, float y0, float S)
+        {
+            Image i = AppIcon;
+            if (i == null) return false;
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+            g.DrawImage(i, x0, y0, S, S);
+            return true;
+        }
+
+        // The LaunchWick icon, or the drawn flame when the icon is missing
         public static void DrawFlame(Graphics g, Rectangle r, Color flame, Color core, Color wick)
         {
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             float S = Math.Min(r.Width, r.Height), x0 = r.X + (r.Width - S) / 2, y0 = r.Y + (r.Height - S) / 2;
+            if (DrawAppIcon(g, x0, y0, S)) return;
             // One shape in one colour, the same flame as the app icon
             using (System.Drawing.Drawing2D.GraphicsPath outer = FlameShape(x0, y0, S, 0.47f, 0.88f, 0.48f, 0.78f, 0.13f))
             using (SolidBrush fb = new SolidBrush(flame))
@@ -3371,14 +3403,14 @@ namespace LaunchWick
     {
         public const string Manifest = "{\"name\":\"LaunchWick\",\"short_name\":\"LaunchWick\",\"start_url\":\"/\",\"display\":\"standalone\",\"background_color\":\"#0e1319\",\"theme_color\":\"#0e1319\",\"icons\":[{\"src\":\"/icon.png\",\"sizes\":\"192x192\",\"type\":\"image/png\"}]}";
 
-        // The app icon, drawn the way the panel draws its flame
+        // The app icon, drawn the way the panel draws it
         public static byte[] Icon()
         {
             using (Bitmap b = new Bitmap(192, 192))
             using (Graphics g = Graphics.FromImage(b))
             {
                 g.Clear(Color.FromArgb(11, 14, 20));
-                Brand.DrawFlame(g, new Rectangle(30, 30, 132, 132), Color.FromArgb(83, 210, 199), Color.Empty, Color.Empty);
+                Brand.DrawFlame(g, new Rectangle(16, 16, 160, 160), Color.FromArgb(83, 210, 199), Color.Empty, Color.Empty);
                 using (MemoryStream m = new MemoryStream()) { b.Save(m, System.Drawing.Imaging.ImageFormat.Png); return m.ToArray(); }
             }
         }

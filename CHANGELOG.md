@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4
+
+- New app icon: the LaunchWick firework, on the panel, the exe, the Start Menu and the phone remote.
+
 ## 0.3.3
 
 - Discard on the phone remote, with the same sheet as the panel: every file it throws away, a box for new files, and a red Discard button.
