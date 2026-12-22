@@ -12,6 +12,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Net.WebSockets;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -60,7 +61,7 @@ namespace LaunchWick
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
-            if (args.Contains("--uninstall")) { Installer.Uninstall(); return; }
+            if (args.Contains("--uninstall")) { Look.Load(State.Load().Theme); UI.Tips = new ToolTip(); Installer.Uninstall(); return; }
 
             // Run from anywhere but its install folder, the exe installs or updates itself
             if (!Installer.IsInstalledCopy && !args.Contains("--portable"))
@@ -68,12 +69,19 @@ namespace LaunchWick
                 State s = State.Load();
                 Look.Load(s.Theme);
                 UI.Tips = new ToolTip();
+                // Nothing new: open the installed copy, or say so when it is already open
+                if (Installer.UpToDate)
+                {
+                    if (Process.GetProcessesByName(Name).Length > 1) UI.Say(null, Name + " " + Brand.Version + " is already up to date.");
+                    else Process.Start(Installer.Exe);
+                    return;
+                }
                 string exeDir = Path.GetDirectoryName(Application.ExecutablePath);
                 string suggested = s.Root ?? (Path.GetFileName(exeDir) == Name ? Path.GetDirectoryName(exeDir) : exeDir);
                 InstallDialog d = new InstallDialog(suggested, Installer.IsInstalled);
                 if (d.ShowDialog() != DialogResult.OK) return;
                 try { Installer.Install(d.Root, d.StartWithWindows); }
-                catch (Exception e) { MessageBox.Show("LaunchWick was not installed: " + e.Message, Name); return; }
+                catch (Exception e) { UI.Say(null, "LaunchWick was not installed: " + e.Message); return; }
                 Process.Start(Installer.Exe);
                 return;
             }
@@ -177,6 +185,7 @@ namespace LaunchWick
             { "Access", "\uE72E" },       // lock
             { "Set Password", "\uE8D7" },
             { "Take Offline", "\uE7E8" }, // power
+            { "Install", "\uE896" },      // download
             { "Build", "\uE90F" },        // wrench
         };
 
@@ -310,9 +319,9 @@ namespace LaunchWick
         }
 
         // Asks before something happens; the button says what it does
-        public static bool Ask(IWin32Window owner, string text, string yes, bool danger)
+        public static bool Ask(IWin32Window owner, string text, string yes, bool danger, string no = "Cancel")
         {
-            using (MessageDialog d = new MessageDialog(text, yes, danger)) return d.ShowDialog(owner) == DialogResult.OK;
+            using (MessageDialog d = new MessageDialog(text, yes, danger, no)) return d.ShowDialog(owner) == DialogResult.OK;
         }
     }
 
@@ -833,7 +842,7 @@ namespace LaunchWick
     // What Windows' message box says, in the look of the other dialogs
     class MessageDialog : Dialog
     {
-        public MessageDialog(string text, string yes, bool danger) : base(Program.Name)
+        public MessageDialog(string text, string yes, bool danger, string no = "Cancel") : base(Program.Name)
         {
             Label l = UI.Text(text, Look.Body, Look.Ink);
             l.MaximumSize = new Size(Look.S(380), 0);
@@ -843,7 +852,7 @@ namespace LaunchWick
             if (danger) { ok.ForeColor = Look.Danger; ok.FlatAppearance.BorderColor = Look.Danger; }
             ok.DialogResult = DialogResult.OK;
             if (yes == null) { Body.Controls.Add(Buttons(ok)); AcceptButton = ok; CancelButton = ok; return; }
-            Button cancel = UI.TextButton("Cancel", false);
+            Button cancel = UI.TextButton(no, false);
             cancel.DialogResult = DialogResult.Cancel;
             Body.Controls.Add(Buttons(ok, cancel));
             CancelButton = cancel;
@@ -856,7 +865,7 @@ namespace LaunchWick
 
     static class Brand
     {
-        public const string Version = "0.3.7";
+        public const string Version = "0.3.8";
         public const string Author = "Antreas Kouloumis";
         public const string Site = "https://www.antreaskouloumis.com";
 
@@ -1038,6 +1047,16 @@ namespace LaunchWick
 
         public static bool IsInstalled { get { return File.Exists(Exe); } }
 
+        // True when this exe is the very one that is installed, so there is nothing to update
+        public static bool UpToDate
+        {
+            get
+            {
+                try { return IsInstalled && new FileInfo(Exe).Length == new FileInfo(Application.ExecutablePath).Length && File.ReadAllBytes(Exe).SequenceEqual(File.ReadAllBytes(Application.ExecutablePath)); }
+                catch { return false; }
+            }
+        }
+
         // Copies this exe into the user's programs folder and registers it like any installed app
         public static void Install(string root, bool startup)
         {
@@ -1068,8 +1087,8 @@ namespace LaunchWick
 
         public static void Uninstall()
         {
-            if (MessageBox.Show("Remove LaunchWick from this PC? Your bats and projects stay where they are.", Program.Name, MessageBoxButtons.YesNo) != DialogResult.Yes) return;
-            bool settings = MessageBox.Show("Also delete LaunchWick's settings (sections, theme, position)?", Program.Name, MessageBoxButtons.YesNo) == DialogResult.Yes;
+            if (!UI.Ask(null, "Remove LaunchWick from this PC? Your bats and projects stay where they are.", "Remove", true)) return;
+            bool settings = UI.Ask(null, "Also delete LaunchWick's settings (sections, theme, position)?", "Delete settings", true, "Keep settings");
             Startup.Set(false, Exe);
             try { File.Delete(Shortcut); } catch { }
             try { Registry.CurrentUser.DeleteSubKeyTree(uninstallKey, false); } catch { }
@@ -1113,15 +1132,11 @@ namespace LaunchWick
 
         public InstallDialog(string suggestedRoot, bool update) : base(update ? "Update LaunchWick" : "Install LaunchWick")
         {
-            FlowLayoutPanel top = UI.Strip(FlowDirection.LeftToRight);
-            Emblem flame = new Emblem(true, 40);
-            flame.Margin = Look.P(0, 0, 12, 0);
             FlowLayoutPanel words = UI.Strip(FlowDirection.TopDown);
             Label name = UI.Text("LaunchWick " + Brand.Version, new Font(Look.Bold.FontFamily, 13f), Look.Ink);
             Label line = UI.Text("One panel that ships every project", Look.Body, Look.Muted);
             words.Controls.AddRange(new Control[] { name, line });
-            top.Controls.AddRange(new Control[] { flame, words });
-            Body.Controls.Add(top);
+            Body.Controls.Add(words);
 
             Body.Controls.Add(Heading("Projects folder", false));
             FlowLayoutPanel row = UI.Strip(FlowDirection.LeftToRight);
@@ -1171,6 +1186,9 @@ namespace LaunchWick
         // The phone remote: off until you turn it on, with your Cloudflare Access team and app
         public bool Remote;
         public string RemoteTeam = "", RemoteAud = "", RemoteUrl = "";
+        // The phones paired with the LaunchWick app, and the relay new ones will use
+        public List<Phone> Phones = new List<Phone>();
+        public string RelayHost = "";
 
         public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LaunchWick");
         static readonly string file = Path.Combine(Dir, "state.json");
@@ -1206,6 +1224,10 @@ namespace LaunchWick
                 if (d.TryGetValue("remoteTeam", out v) && v is string) s.RemoteTeam = (string)v;
                 if (d.TryGetValue("remoteAud", out v) && v is string) s.RemoteAud = (string)v;
                 if (d.TryGetValue("remoteUrl", out v) && v is string) s.RemoteUrl = (string)v;
+                if (d.TryGetValue("relayHost", out v) && v is string) s.RelayHost = (string)v;
+                if (d.TryGetValue("phones", out v) && v is object[])
+                    foreach (Dictionary<string, object> p in ((object[])v).OfType<Dictionary<string, object>>())
+                        s.Phones.Add(new Phone { Name = Convert.ToString(p["name"]), Key = Convert.ToString(p["key"]), Host = Convert.ToString(p["host"]) });
                 List<string> cats = Strings(d, "categories");
                 s.Categories = Kinds.Order(cats);
                 object version;
@@ -1245,6 +1267,8 @@ namespace LaunchWick
                 d["remoteTeam"] = RemoteTeam;
                 d["remoteAud"] = RemoteAud;
                 d["remoteUrl"] = RemoteUrl;
+                d["relayHost"] = RelayHost;
+                d["phones"] = Phones.Select(p => new Dictionary<string, object> { { "name", p.Name }, { "key", p.Key }, { "host", p.Host } }).ToList();
                 File.WriteAllText(file, new JavaScriptSerializer().Serialize(d));
             }
             catch { }
@@ -1275,7 +1299,7 @@ namespace LaunchWick
             { "Websites", "A site with a worker: open its link, run, commit, discard, publish, set access and unveil." },
             { "Games", "A Unity or Unreal project: open it in its engine, commit and discard." },
             { "Apps", "An Android, iOS, Flutter or React Native app: open it in Android Studio, run, commit and discard." },
-            { "Web apps", "A Cloudflare worker: open its link, run, deploy and take offline." },
+            { "Web apps", "A Cloudflare worker: open its link, run and deploy." },
             { "Other", "Any git repo: commit and discard, and run if it has a dev script." },
         };
 
@@ -1324,7 +1348,7 @@ namespace LaunchWick
 
         // Bats that are helpers, not actions
         static readonly string[] skip = { "Commit Message.bat", "Check Metadata.bat", "LaunchWick v1.bat", "Cockpit.bat", "Control Panel.bat" };
-        static readonly string[] verbOrder = { "Open link", "Open", "Run", "Build", "Commit", "Discard", "Publish", "Deploy", "Access", "Set", "Take", "Unveil" };
+        static readonly string[] verbOrder = { "Open link", "Open", "Run", "Build", "Install", "Commit", "Discard", "Publish", "Deploy", "Access", "Set", "Take", "Unveil" };
 
         public static IEnumerable<string> Folders()
         {
@@ -1362,7 +1386,7 @@ namespace LaunchWick
             {
                 if (skip.Contains(System.IO.Path.GetFileName(f), StringComparer.OrdinalIgnoreCase)) continue;
                 string name = System.IO.Path.GetFileNameWithoutExtension(f);
-                Match m = Regex.Match(name, "^(Set Password|Take Offline|Run|Build|Commit|Discard|Publish|Unveil|Deploy|Open)(?: (.+))?$");
+                Match m = Regex.Match(name, "^(Set Password|Take Offline|Run|Build|Install|Commit|Discard|Publish|Unveil|Deploy|Open)(?: (.+))?$");
                 if (name.StartsWith("Commit All ")) bats.Add(new ActionItem { Verb = "Commit", Label = "All repos, one after another", Path = f });
                 else if (m.Success) bats.Add(new ActionItem { Verb = m.Groups[1].Value, Label = m.Groups[2].Success ? m.Groups[2].Value : project, Path = f });
                 else bats.Add(new ActionItem { Verb = name, Label = name, Path = f });
@@ -1377,6 +1401,8 @@ namespace LaunchWick
 
             foreach (string g in Games(folder))
                 list.Add(new ActionItem { Verb = "Open", Label = System.IO.Path.GetFileName(g) + " (" + Engine(g) + ")", Builtin = "open", Repo = g });
+            foreach (string apk in Android.Newest(folder))
+                list.Add(new ActionItem { Verb = "Install", Label = System.IO.Path.GetFileNameWithoutExtension(apk), Builtin = "install", Repo = apk });
             if (HasDevScript(folder)) list.Add(new ActionItem { Verb = "Run", Label = project, Builtin = "run", Repo = folder });
             foreach (string r in repos)
             {
@@ -1413,8 +1439,8 @@ namespace LaunchWick
             }
             if (kind == "Web apps" && worker != null)
             {
+                if (!HasDevScript(folder)) list.Add(new ActionItem { Verb = "Run", Label = project, Builtin = "run-worker", Repo = folder });
                 list.Add(new ActionItem { Verb = "Deploy", Label = project, Builtin = "deploy", Repo = folder });
-                list.Add(new ActionItem { Verb = "Take Offline", Label = project, Builtin = "offline", Repo = folder });
             }
 
             // Your bats add to these; where one does the same job as a built-in action, the built-in one shows
@@ -1551,6 +1577,19 @@ namespace LaunchWick
             return null;
         }
 
+        // The same port for a project every time, because browsers keep saved data per port; the next free one when it is taken
+        public static int LocalPort(string project)
+        {
+            int port = 8800 + project.Aggregate(0, (sum, c) => (sum * 31 + c) % 100);
+            for (int i = 0; i < 100; i++, port++)
+            {
+                // Dev servers take one or the other of the two localhost addresses
+                try { foreach (IPAddress a in new[] { IPAddress.Loopback, IPAddress.IPv6Loopback }) { TcpListener l = new TcpListener(a, port); l.Start(); l.Stop(); } return port; }
+                catch (SocketException) { }
+            }
+            return port;
+        }
+
         // A site whose worker reads the UNLOCK_CODE secret gets the Access button
         public static bool UsesUnlockCode(string folder)
         {
@@ -1660,6 +1699,20 @@ namespace LaunchWick
             string text = "@echo off\r\ntitle " + title + "\r\n" + body + "\r\necho.\r\npause\r\n(goto) 2>nul & del \"%~f0\"\r\n";
             File.WriteAllText(path, text, new UTF8Encoding(false));
             Process.Start(new ProcessStartInfo("cmd.exe", "/c \"" + path + "\"") { UseShellExecute = true });
+        }
+
+        public static string RunSite(string repo, int port)
+        {
+            return "cd /d \"" + repo + "\"\r\necho Checking packages...\r\ncall npm install --no-fund --no-audit\r\ncall npm run dev -- --port " + port;
+        }
+
+        // Runs a worker on this PC only, over http, so no browser has to accept a certificate. The worker is told that
+        // the request came over https, because workers that send http to https would redirect forever.
+        // OPEN because the real access code lives at Cloudflare
+        public static string RunWorker(string repo, int port)
+        {
+            return "cd /d \"" + repo + "\"\r\necho Close this window to stop.\r\nset WRANGLER_HIDE_BANNER=true\r\n" +
+                "call npx --yes wrangler@latest dev --ip 127.0.0.1 --port " + port + " --local-protocol http --upstream-protocol https" + (Projects.UsesUnlockCode(repo) ? " --var UNLOCK_CODE:OPEN" : "");
         }
 
         public static string TempFile(string text)
@@ -1803,6 +1856,11 @@ namespace LaunchWick
             MouseEventHandler drag = (s, e) => { if (e.Button == MouseButtons.Left) Native.Drag(this); };
             MouseDown += drag;
             heading.MouseDown += drag;
+            Emblem mark = new Emblem(true, 24);
+            mark.Location = new Point(Look.S(24), heading.Top + (heading.PreferredHeight - mark.Height) / 2);
+            mark.MouseDown += drag;
+            Controls.Add(mark);
+            heading.Left = mark.Right + Look.S(5);
         }
 
         // As large as the content and the title need, with the same space on every side
@@ -1810,7 +1868,7 @@ namespace LaunchWick
         {
             if (shut == null) return base.GetPreferredSize(proposed); // still being built
             Size b = Body.GetPreferredSize(Size.Empty);
-            int width = Math.Max(b.Width, heading.PreferredWidth + Look.S(48));
+            int width = Math.Max(b.Width, heading.Left + heading.PreferredWidth + Look.S(24));
             return new Size(width + Look.S(48), Body.Top + b.Height + Look.S(24));
         }
 
@@ -1844,8 +1902,8 @@ namespace LaunchWick
         }
     }
 
-    // Suggests a commit message from the changed files, naming the things that changed:
-    // "Update docs and toolkit page, add drift report". The same rules as Commit Message.bat.
+    // Suggests a commit message from the diff: the changelog's own words when it has new ones, else the names,
+    // versions, sections or words that changed. "Add MeasureCorner to LaunchWick, update Status in README".
     static class CommitSuggestion
     {
         static readonly string[] known = { "OpusGrade", "LudoGrade", "MasonMark", "DailyCarry", "LaunchWick", "RibbonFeed", "HitchHunt", "JuicePack",
@@ -1856,7 +1914,7 @@ namespace LaunchWick
         static readonly Dictionary<string, string> nouns = new Dictionary<string, string>
         {
             { "pages", "page" }, { "projects", "project" }, { "posts", "post" }, { "scenes", "scene" }, { "prefabs", "prefab" },
-            { "materials", "material" }, { "layouts", "layout" }, { "components", "component" }, { "shaders", "shader" }, { "tests", "test" },
+            { "materials", "material" }, { "layouts", "layout" }, { "components", "component" }, { "data", "data" }, { "shaders", "shader" }, { "tests", "test" },
         };
 
         class Change { public string Repo, Path, Kind; }
@@ -1865,37 +1923,377 @@ namespace LaunchWick
         public static string For(IEnumerable<string> repos)
         {
             List<Change> files = new List<Change>();
-            foreach (string r in repos)
-            {
-                string status = Projects.Git(r, "status --porcelain=v1 -uall") ?? "";
-                foreach (string raw in status.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries))
-                {
-                    string line = raw.TrimEnd(new[] { '\r' });
-                    if (line.Length < 4) continue;
-                    string code = line.Substring(0, 2), path = line.Substring(3).Trim(new[] { '"' });
-                    int arrow = path.IndexOf(" -> ", StringComparison.Ordinal);
-                    if (arrow >= 0) path = path.Substring(arrow + 4);
-                    string kind = code.Contains("?") || code.Contains("A") ? "added" : code.Contains("D") ? "removed" : code.Contains("R") ? "renamed" : "changed";
-                    files.Add(new Change { Repo = r, Path = path, Kind = kind });
-                }
-            }
-            if (files.Count == 0) return "";
+            foreach (string r in repos) files.AddRange(Parse(r, Projects.Git(r, "status --porcelain=v1 -uall") ?? ""));
+            return From(files, "HEAD");
+        }
 
-            // Unity .meta files follow their assets; leave them out unless they are all that changed
-            List<Change> named = files.Where(f => !f.Path.EndsWith(".meta", StringComparison.OrdinalIgnoreCase)).ToList();
+        static List<Change> Parse(string repo, string status)
+        {
+            List<Change> files = new List<Change>();
+            foreach (string raw in status.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string line = raw.TrimEnd(new[] { '\r' });
+                if (line.Length < 4) continue;
+                string code = line.Substring(0, 2), path = line.Substring(3).Trim(new[] { '"' });
+                int arrow = path.IndexOf(" -> ", StringComparison.Ordinal);
+                if (arrow >= 0) path = path.Substring(arrow + 4).Trim(new[] { '"' });
+                string kind = code.Contains("?") || code.Contains("A") ? "added" : code.Contains("D") ? "removed" : code.Contains("R") ? "renamed" : "changed";
+                files.Add(new Change { Repo = repo, Path = path, Kind = kind });
+            }
+            return files;
+        }
+
+        const int Most = 100;
+        // Many files get a little more room, so the small edits still fit behind the big ones
+        const int MostRanked = 120;
+
+        // The words come from the diff, best source first: what the changelog says is new, then new versions,
+        // new names in the code, the section of a document, and last the name of the file
+        static string From(List<Change> files, string range)
+        {
+            if (files.Count == 0) return "";
+            // Unity .meta files and lock files follow other files; leave them out unless they are all that changed
+            List<Change> named = files.Where(f => !Regex.IsMatch(f.Path, "\\.meta$|(^|/)(package-lock\\.json|packages-lock\\.json|yarn\\.lock|pnpm-lock\\.yaml)$", RegexOptions.IgnoreCase)).ToList();
             if (named.Count == 0) named = files;
 
-            List<string> clauses = new List<string>();
-            foreach (KeyValuePair<string, string> verb in new[] {
-                new KeyValuePair<string, string>("changed", "update"), new KeyValuePair<string, string>("added", "add"),
-                new KeyValuePair<string, string>("renamed", "rename"), new KeyValuePair<string, string>("removed", "remove") })
+            foreach (Change f in named.Where(f => Leaf(f.Path).ToUpperInvariant() == "CHANGELOG.MD" && f.Kind == "changed"))
             {
-                List<Change> group = named.Where(f => f.Kind == verb.Key).ToList();
-                if (group.Count > 0) clauses.Add(verb.Value + " " + JoinNames(group));
+                string log = FromChangelog(Diff(f, range));
+                if (log != null) return log;
             }
-            string text = string.Join(", ", clauses);
-            text = char.ToUpper(text[0]) + text.Substring(1);
-            return text.Length > 100 ? text.Substring(0, 97) + "..." : text;
+
+            // Few files: say what happened in each, code before documents
+            if (named.Count <= 3)
+            {
+                List<string> each = named.OrderBy(f => IsHousekeeping(f.Path) ? 2 : IsDoc(f.Path) ? 1 : 0).Select(f => Describe(f, range)).Distinct().ToList();
+                string all = Sentence(each);
+                if (all.Length <= Most) return all;
+                // Too long together: the first ones in full, the rest as a count
+                for (int n = each.Count - 1; n > 0; n--)
+                {
+                    string some = Sentence(each.Take(n).Concat(new[] { "and " + Count(each.Count - n, "more file") }).ToList());
+                    if (some.Length <= Most) return some;
+                }
+            }
+
+            return Ranked(named, range);
+        }
+
+        class Clause { public string Text; public int Weight; }
+
+        // Many files: the big work first, by changed lines, then the small edits in one clause.
+        // "Completely redesign the website, create Portfolio Admin, add three, update site data and docs"
+        static string Ranked(List<Change> files, string range)
+        {
+            Dictionary<Change, int> lines = Sizes(files, range);
+            Func<IEnumerable<Change>, int> size = some => some.Sum(f => lines[f]);
+            int total = size(files);
+            List<Change> rest = files.Where(f => !IsHousekeeping(f.Path)).ToList();
+            if (rest.Count == 0) rest = files;
+            List<Clause> big = new List<Clause>(), small = new List<Clause>();
+
+            // A new folder full of code is a thing of its own
+            foreach (IGrouping<string, Change> g in rest.Where(f => f.Kind == "added").GroupBy(f => NewFolder(f, range)).Where(g => g.Key != null).ToList())
+            {
+                List<Change> code = g.Where(f => IsCode(f.Path)).ToList();
+                if (size(code) < 150) continue;
+                big.Add(new Clause { Text = "create " + Title(g.Key, code.OrderByDescending(f => lines[f]).First().Path), Weight = size(g) });
+                rest = rest.Except(g).ToList();
+            }
+
+            // Styles and pages rewritten together are a redesign, with the components and scripts made for it
+            List<Change> sheets = rest.Where(f => f.Kind == "changed" && Regex.IsMatch(f.Path, "\\.(css|scss|sass|less)$", RegexOptions.IgnoreCase)).ToList();
+            List<Change> pages = rest.Where(f => f.Kind == "changed" && Regex.IsMatch(f.Path, "\\.(astro|html|vue|svelte|jsx|tsx)$", RegexOptions.IgnoreCase)).ToList();
+            if (size(sheets) >= 150 && size(pages) >= 100)
+            {
+                HashSet<string> roots = new HashSet<string>(sheets.Select(f => Root(f.Path)));
+                List<Change> look = sheets.Concat(pages).Concat(rest.Where(f => f.Kind == "added" && IsCode(f.Path) && roots.Contains(Root(f.Path)))).Distinct().ToList();
+                bool site = pages.Any(f => Regex.IsMatch(f.Path, "\\.(astro|html)$", RegexOptions.IgnoreCase));
+                big.Add(new Clause { Text = (size(look) >= 1000 ? "completely redesign the " : "redesign the ") + (site ? "website" : "interface"), Weight = size(look) });
+                rest = rest.Except(look).ToList();
+            }
+
+            // New and moved packages, by name; type definitions only follow their package
+            foreach (Change f in rest.Where(f => f.Kind == "changed" && Regex.IsMatch(Leaf(f.Path), "^(package|manifest)\\.json$")).ToList())
+            {
+                string diff = Diff(f, range);
+                string found = Versions(Lines(diff, '+').Where(l => !l.Contains("\"@types/")).ToList(), Lines(diff, '-').Where(l => !l.Contains("\"@types/")).ToList());
+                if (found == null) continue;
+                small.Add(new Clause { Text = found, Weight = lines[f] });
+                rest.Remove(f);
+            }
+
+            // Everything else, per folder; what is under a twentieth of the work goes in the last clause
+            List<Change> minor = new List<Change>();
+            foreach (IGrouping<string, Change> g in rest.GroupBy(f => f.Kind + " " + (IsDoc(f.Path) ? "docs" : Parent(f.Path))))
+            {
+                List<Change> group = g.OrderByDescending(f => lines[f]).ToList();
+                if (IsDoc(group[0].Path) || (group[0].Kind == "changed" && size(group) * 20 < total)) { minor.AddRange(group); continue; }
+                string text = group.Count == 1 ? Describe(group[0], range) : Verb(group[0].Kind) + " " + JoinNames(group);
+                big.Add(new Clause { Text = text, Weight = size(group) });
+            }
+            foreach (IGrouping<string, Change> g in minor.OrderBy(f => IsDoc(f.Path) ? 1 : 0).ThenByDescending(f => lines[f]).GroupBy(f => Verb(f.Kind)))
+                small.Add(new Clause { Text = g.Key + " " + JoinNames(g.ToList()), Weight = size(g) });
+
+            // A redesign is what people see, so it leads whatever its size
+            List<string> all = big.OrderByDescending(c => c.Text.Contains("redesign the ") ? int.MaxValue : c.Weight).Concat(small).Select(c => c.Text).Distinct().ToList();
+            string whole = Sentence(all);
+            // Too long: the small ones at the end give way to a count
+            for (int n = all.Count - 1; n > 0 && whole.Length > MostRanked; n--)
+                whole = Sentence(all.Take(n).Concat(new[] { "and " + Count(all.Count - n, "smaller change") }).ToList());
+            return Clip(whole, MostRanked);
+        }
+
+        // Added and removed lines per file; for a file git does not know yet, all of its lines
+        static Dictionary<Change, int> Sizes(List<Change> files, string range)
+        {
+            Dictionary<string, int> known = new Dictionary<string, int>();
+            foreach (string repo in files.Select(f => f.Repo).Distinct())
+                foreach (Match m in Regex.Matches(Projects.Git(repo, "diff --numstat --no-renames " + range) ?? "", "^(\\d+)\\t(\\d+)\\t(.+?)\\r?$", RegexOptions.Multiline))
+                    known[repo + "|" + m.Groups[3].Value.Trim(new[] { '"' })] = int.Parse(m.Groups[1].Value) + int.Parse(m.Groups[2].Value);
+            Dictionary<Change, int> sizes = new Dictionary<Change, int>();
+            foreach (Change f in files)
+            {
+                int n;
+                if (!known.TryGetValue(f.Repo + "|" + f.Path, out n) && f.Kind == "added" && !Regex.IsMatch(f.Path, "\\.(png|jpe?g|webp|gif|ico|mp4|wav|mp3|ogg|ttf|woff2?|zip|pdf|exe|dll|apk)$", RegexOptions.IgnoreCase))
+                {
+                    try
+                    {
+                        FileInfo file = new FileInfo(Path.Combine(f.Repo, f.Path));
+                        if (file.Exists && file.Length < 2000000) n = File.ReadLines(file.FullName).Count();
+                    }
+                    catch { }
+                }
+                sizes[f] = Math.Max(1, n);
+            }
+            return sizes;
+        }
+
+        // The highest folder of a new file that did not exist before the change, or null
+        static string NewFolder(Change f, string range)
+        {
+            string[] parts = Parent(f.Path).Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
+            string from = range.Split(new[] { ' ' })[0];
+            for (int i = 1; i <= parts.Length; i++)
+            {
+                string folder = string.Join("/", parts.Take(i));
+                string there = Projects.Git(f.Repo, "ls-tree " + from + " -- \"" + folder + "\"");
+                if (there == null) return null;
+                if (there.Trim().Length > 0) continue;
+                // "src" or "tests" names nothing by itself
+                return Regex.IsMatch(parts[i - 1], "^(src|source|lib|scripts|tests?|editor|runtime|components|pages|docs|public|assets|\\..*)$", RegexOptions.IgnoreCase) ? null : folder;
+            }
+            return null;
+        }
+
+        // "Admin" with PortfolioAdmin.cs as its largest file is "Portfolio Admin"
+        static string Title(string folder, string largest)
+        {
+            string name = Leaf(folder), stem = Regex.Replace(Leaf(largest), "\\.[^.]+$", "");
+            if (stem.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0) name = stem;
+            if (known.Contains(name)) return name;
+            return Regex.Replace(name, "(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|[-_]+", " ").Trim();
+        }
+
+        static string Root(string path) { return path.Split(new[] { '/' })[0]; }
+        static bool IsCode(string path) { return Regex.IsMatch(path, "\\.(cs|js|mjs|cjs|jsx|ts|tsx|astro|vue|svelte|html|py|kt|java|swift|go|rs|cpp|h|css|scss|sass|less|shader|hlsl)$", RegexOptions.IgnoreCase); }
+        // .gitignore, .editorconfig, generated folders and the like: never worth a mention next to real work
+        static bool IsHousekeeping(string path) { return Regex.IsMatch(path, "(^|/)(graphify-out|dist|out|coverage)/", RegexOptions.IgnoreCase) || Regex.IsMatch(Leaf(path), "^\\.(git\\w+|editorconfig|prettier\\w*|eslint\\w*|npmrc|nvmrc)", RegexOptions.IgnoreCase); }
+
+        static string Verb(string kind) { return kind == "added" ? "add" : kind == "removed" ? "remove" : kind == "renamed" ? "rename" : "update"; }
+        static string Count(int n, string thing) { return n + " " + thing + (n == 1 ? "" : "s"); }
+        static bool IsDoc(string path) { return path.EndsWith(".md", StringComparison.OrdinalIgnoreCase); }
+
+        static string Sentence(List<string> clauses)
+        {
+            // "add icon, add social preview" says add once
+            List<string> parts = new List<string>();
+            string open = null;
+            foreach (string c in clauses)
+            {
+                Match m = Regex.Match(c, "^(add|update|remove|rename) (?!.* (?:in|to|from) )");
+                string verb = m.Success ? m.Groups[1].Value : null;
+                if (verb != null && verb == open) parts[parts.Count - 1] += " and " + c.Substring(verb.Length + 1);
+                else parts.Add(c);
+                open = verb;
+            }
+            string text = string.Join(", ", parts);
+            return char.ToUpper(text[0]) + text.Substring(1);
+        }
+
+        // Cut between words, never inside one
+        static string Clip(string text, int most)
+        {
+            if (text.Length <= most) return text;
+            int space = text.LastIndexOf(' ', most - 3);
+            return text.Substring(0, space > 20 ? space : most - 3).TrimEnd(new[] { ',', ';', ' ' }) + "...";
+        }
+
+        static string Diff(Change f, string range)
+        {
+            return Projects.Git(f.Repo, "diff -U0 " + range + " -- \"" + f.Path + "\"") ?? "";
+        }
+
+        // The added ('+') or removed ('-') lines of a diff
+        static List<string> Lines(string diff, char sign)
+        {
+            List<string> lines = new List<string>();
+            bool inside = false;
+            foreach (string raw in diff.Split(new[] { '\n' }))
+            {
+                if (raw.StartsWith("@@")) { inside = true; continue; }
+                if (inside && raw.Length > 0 && raw[0] == sign) lines.Add(raw.Substring(1).TrimEnd(new[] { '\r' }));
+            }
+            return lines;
+        }
+
+        // "0.3.7: Settings look like Windows 11; the wheel scrolls the list"
+        static string FromChangelog(string diff)
+        {
+            string version = null;
+            List<string> points = new List<string>();
+            foreach (string l in Lines(diff, '+'))
+            {
+                Match v = Regex.Match(l, "^#+\\s*\\[?v?(\\d+\\.\\d+[\\w.\\-]*)");
+                if (v.Success) { if (version == null) version = v.Groups[1].Value; else break; continue; }
+                Match p = Regex.Match(l, "^\\s?[-*]\\s+(.+)$");
+                if (p.Success) points.Add(Point(p.Groups[1].Value));
+            }
+            if (points.Count == 0) return null;
+            string head = version == null ? "" : version + ": ";
+            string text = head + points[0];
+            int used = 1;
+            while (used < points.Count && text.Length + points[used].Length + 2 <= Most) text += "; " + points[used++];
+            string rest = ", and " + (points.Count - used) + " more";
+            if (used < points.Count && text.Length + rest.Length <= Most) text += rest;
+            return Clip(text, Most);
+        }
+
+        // The point of a changelog line: its first statement, without formatting or the explanation after it
+        static string Point(string s)
+        {
+            s = Regex.Replace(s, "\\[([^\\]]+)\\]\\([^)]*\\)", "$1");
+            s = Regex.Replace(s, "\\*\\*|__|`", "").Trim();
+            Match stop = Regex.Match(s, "(?<=[a-z0-9)])[.;](?:\\s|$)|, (?:so|because|which|since) | \\(");
+            while (stop.Success && stop.Index < 25) stop = stop.NextMatch();
+            if (stop.Success) s = s.Substring(0, stop.Index);
+            int colon = s.IndexOf(": ", StringComparison.Ordinal);
+            // "Settings look like Windows 11: pages, cards" ends at the colon; "Padding: drag the panel" needs the rest
+            if (colon > 0 && s.Substring(0, colon).Split(new[] { ' ' }).Length >= 4) s = s.Substring(0, colon);
+            int comma = s.Length > 60 ? s.IndexOf(", ", 25, StringComparison.Ordinal) : -1;
+            if (comma > 0) s = s.Substring(0, comma);
+            return s.TrimEnd(new[] { '.', ' ' });
+        }
+
+        static string Describe(Change f, string range)
+        {
+            string leaf = Leaf(f.Path), name = Regex.Replace(leaf, "\\.[^.]+$", "");
+            if (name.Length == 0) name = leaf;
+            if (f.Kind != "changed") return Verb(f.Kind) + " " + (IsDoc(f.Path) ? name : Label(f.Path));
+            string diff = Diff(f, range);
+            List<string> plus = Lines(diff, '+'), minus = Lines(diff, '-');
+            string found = null;
+            if (leaf == "package.json" || leaf == "manifest.json") found = Versions(plus, minus);
+            if (found == null && IsDoc(f.Path)) found = Rows(name, plus, minus);
+            if (found == null && IsDoc(f.Path)) found = Sections(f, range, name, diff);
+            if (found == null) found = Members(name, f.Path, diff);
+            if (found == null) found = Wording(name, plus, minus);
+            return found ?? "update " + (IsDoc(f.Path) ? name : Label(f.Path));
+        }
+
+        // New, removed and moved versions in package.json or Unity's manifest.json
+        static string Versions(List<string> plus, List<string> minus)
+        {
+            Func<List<string>, Dictionary<string, string>> read = lines =>
+            {
+                Dictionary<string, string> d = new Dictionary<string, string>();
+                foreach (string l in lines)
+                {
+                    Match m = Regex.Match(l, "^\\s*\"([^\"]+)\"\\s*:\\s*\"[\\^~]?(?:[^\"]*#v?)?(\\d+\\.\\d+[^\"]*)\"");
+                    if (m.Success) d[m.Groups[1].Value] = m.Groups[2].Value;
+                }
+                return d;
+            };
+            Dictionary<string, string> now = read(plus), before = read(minus);
+            // "com.unity.render-pipelines.core" reads as "render-pipelines.core"
+            Func<string, string> brief = k => Regex.Replace(k, "^com\\.[^.]+\\.", "");
+            string own;
+            if (now.TryGetValue("version", out own)) return "bump version to " + own;
+            List<string> moved = now.Where(k => before.ContainsKey(k.Key) && before[k.Key] != k.Value).Select(k => brief(k.Key) + " to " + k.Value).ToList();
+            List<string> added = now.Keys.Where(k => !before.ContainsKey(k)).Select(brief).ToList();
+            List<string> gone = before.Keys.Where(k => !now.ContainsKey(k)).Select(brief).ToList();
+            List<string> parts = new List<string>();
+            if (moved.Count > 0) parts.Add("update " + JoinList(moved, 2));
+            if (added.Count > 0) parts.Add("add " + JoinList(added, 2));
+            if (gone.Count > 0) parts.Add("remove " + JoinList(gone, 2));
+            return parts.Count == 0 ? null : string.Join(", ", parts);
+        }
+
+        // Table rows with one new value: "set LaunchWick to 0.3.7 in README"
+        static string Rows(string name, List<string> plus, List<string> minus)
+        {
+            Func<string, string[]> cells = l => l.Trim().Trim(new[] { '|' }).Split(new[] { '|' }).Select(c => Regex.Replace(c, "\\[([^\\]]+)\\]\\([^)]*\\)|[*`]", "$1").Trim()).ToArray();
+            if (plus.Count == 0 || plus.Count != minus.Count || plus.Concat(minus).Any(l => !l.TrimStart().StartsWith("|"))) return null;
+            List<string> set = new List<string>();
+            for (int i = 0; i < plus.Count; i++)
+            {
+                string[] now = cells(plus[i]), was = cells(minus[i]);
+                if (now.Length != was.Length || now[0] != was[0] || now[0].Length > 30) return null;
+                List<int> moved = Enumerable.Range(0, now.Length).Where(k => now[k] != was[k]).ToList();
+                if (moved.Count != 1 || now[moved[0]].Length == 0 || now[moved[0]].Length > 30) return null;
+                set.Add(now[0] + " to " + now[moved[0]]);
+            }
+            return "set " + JoinList(set, 3) + " in " + name;
+        }
+
+        // The headings a document gained, or else the ones its changes sit under
+        static string Sections(Change f, string range, string name, string diff)
+        {
+            Regex heading = new Regex("^#{1,4}\\s+(.+?)\\s*#*$");
+            Func<string, string> clean = h => Clip(Regex.Replace(h, "[*`]|\\[|\\]\\([^)]*\\)", ""), 40);
+            List<string> old = Lines(diff, '-').Where(l => heading.IsMatch(l)).ToList();
+            List<string> added = Lines(diff, '+').Where(l => heading.IsMatch(l)).Select(l => clean(heading.Match(l).Groups[1].Value)).Distinct().ToList();
+            if (added.Count > 0 && old.Count == 0) return "add " + JoinList(added, 2) + " to " + name;
+
+            string text = null;
+            int to = range.LastIndexOf(' ');
+            if (to > 0) text = Projects.Git(f.Repo, "show \"" + range.Substring(to + 1) + ":" + f.Path + "\"");
+            else try { text = File.ReadAllText(Path.Combine(f.Repo, f.Path)); } catch { }
+            if (text == null) return null;
+            string[] lines = text.Split(new[] { '\n' });
+            List<string> under = new List<string>();
+            foreach (Match m in Regex.Matches(diff, "^@@ -\\S+ \\+(\\d+)", RegexOptions.Multiline))
+            {
+                bool code = false;
+                string last = null;
+                for (int i = 0; i < Math.Min(lines.Length, int.Parse(m.Groups[1].Value)); i++)
+                {
+                    string l = lines[i].TrimEnd(new[] { '\r' });
+                    if (l.StartsWith("```")) code = !code;
+                    // The title of the document names nothing its file name does not
+                    else if (!code && l.StartsWith("##") && heading.IsMatch(l)) last = clean(heading.Match(l).Groups[1].Value);
+                }
+                if (last != null && !under.Contains(last)) under.Add(last);
+            }
+            return under.Count == 0 ? null : "update " + JoinList(under, 2) + " in " + name;
+        }
+
+        // A small edit to one line, as the words that changed: change "v0.3.6" to "v0.3.7" in desktop-tools
+        static string Wording(string name, List<string> plus, List<string> minus)
+        {
+            if (plus.Count != 1 || minus.Count != 1) return null;
+            string a = minus[0].Trim(), b = plus[0].Trim();
+            if (a == b) return null;
+            string[] x = a.Split(new[] { ' ' }), y = b.Split(new[] { ' ' });
+            int start = 0, end = 0;
+            while (start < x.Length && start < y.Length && x[start] == y[start]) start++;
+            while (end < x.Length - start && end < y.Length - start && x[x.Length - 1 - end] == y[y.Length - 1 - end]) end++;
+            char[] edges = { '"', '\'', ',', ';', '.', '(', ')', '<', '>', '{', '}' };
+            string was = string.Join(" ", x.Skip(start).Take(x.Length - start - end)).Trim(edges), now = string.Join(" ", y.Skip(start).Take(y.Length - start - end)).Trim(edges);
+            if (was == now || was.Length > 32 || now.Length > 32 || Regex.IsMatch(was + now, "[\"'=<>{}()]")) return null;
+            if (was.Length == 0) return "add \"" + now + "\" to " + name;
+            if (now.Length == 0) return "remove \"" + was + "\" from " + name;
+            return "change \"" + was + "\" to \"" + now + "\" in " + name;
         }
 
         static string Parent(string path)
@@ -1953,53 +2351,72 @@ namespace LaunchWick
             stem = Regex.Replace(stem, "^I(?=[A-Z][a-z])", "");
             string label = SplitWords(stem);
             if (label.Length == 0) label = leaf;
+            // "desktop-tools/8.webp" is "desktop tools 8"
+            if (Regex.IsMatch(label, "^\\d+$") && Parent(path).Length > 0) label = SplitWords(Leaf(Parent(path))) + " " + label;
             string parent = Parent(path), noun;
             if (parent.Length > 0 && nouns.TryGetValue(Leaf(parent).ToLowerInvariant(), out noun) && !Regex.IsMatch(label, "\\b" + noun + "$")) label += " " + noun;
             return label;
         }
 
-        static readonly string[] notNames = { "if", "for", "foreach", "while", "switch", "catch", "return", "new", "function", "using", "lock", "typeof", "sizeof", "nameof", "else" };
+        static readonly string[] notNames = { "if", "for", "foreach", "while", "switch", "catch", "return", "new", "function", "using", "lock", "typeof", "sizeof", "nameof", "else", "var", "await", "async", "get", "set", "Main", "constructor" };
 
-        // The functions, methods and classes an edit touched: the ones git names at the top of each changed block,
-        // and any defined in added or removed lines. Null when the file type gives git nothing to name.
-        static string Members(Change f)
+        static readonly Regex definition = new Regex("(?:\\b(?:function|class|interface|struct|enum|def|func|fun)\\s+)([A-Za-z_$][\\w$]*)|\\b(?:public|private|protected|internal|static|override)\\b[\\w\\s<>\\[\\],.?]*?\\s([A-Za-z_]\\w*)\\s*\\(|\\b(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*(?:async\\s*)?(?:function|\\([^)]*\\)\\s*=>|\\w+\\s*=>)");
+
+        static string Defined(string line)
         {
-            string diff = Projects.Git(f.Repo, "diff -U0 HEAD -- \"" + f.Path + "\"");
-            if (string.IsNullOrEmpty(diff)) return null;
-            List<string> found = new List<string>();
-            Action<string> add = n => { if (!string.IsNullOrEmpty(n) && !notNames.Contains(n) && !found.Contains(n)) found.Add(n); };
-            Regex definition = new Regex("(?:function\\s+|class\\s+|interface\\s+|struct\\s+|enum\\s+|def\\s+)([A-Za-z_$][\\w$]*)|(?:public|private|protected|internal|static)[\\w\\s<>\\[\\],.?]*?\\s([A-Za-z_]\\w*)\\s*\\(|(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*(?:async\\s*)?(?:function|\\()");
-            // Per changed block: the names defined in its lines; when it defines none, the function git names in its header
-            string header = null;
-            bool defined = false;
-            Action closeBlock = () => { if (!defined && header != null) add(header); header = null; defined = false; };
+            if (Regex.IsMatch(line, "^\\s*(//|\\*|#|/\\*)")) return null;
+            Match m = definition.Match(line);
+            if (!m.Success) return null;
+            string n = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value;
+            return notNames.Contains(n) || n.Length < 3 ? null : n;
+        }
+
+        // What an edit did to the functions and classes of a file: "add MeasureCorner to LaunchWick", or the ones it touched.
+        // The names with the most changed lines come first. Null when the file has no such names.
+        static string Members(string name, string path, string diff)
+        {
+            if (!Regex.IsMatch(path, "\\.(cs|js|mjs|cjs|jsx|ts|tsx|astro|vue|svelte|html|py|kt|java|swift|go|rs|cpp|h|css|scss)$", RegexOptions.IgnoreCase)) return null;
+            bool css = Regex.IsMatch(path, "\\.s?css$", RegexOptions.IgnoreCase);
+            Dictionary<string, int> weight = new Dictionary<string, int>();
+            HashSet<string> added = new HashSet<string>(), removed = new HashSet<string>();
+            string current = null;
+            bool inside = false;
             foreach (string raw in diff.Split(new[] { '\n' }))
             {
                 string line = raw.TrimEnd(new[] { '\r' });
                 if (line.StartsWith("@@"))
                 {
-                    closeBlock();
+                    inside = true;
                     int end = line.IndexOf("@@", 2, StringComparison.Ordinal);
-                    string text = end > 0 ? line.Substring(end + 2) : "";
-                    Match m = definition.Match(text);
-                    if (m.Success) header = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value;
-                    else
-                    {
-                        // A header like "renderTree(data) {": the last name before a bracket
-                        MatchCollection calls = Regex.Matches(text, "([A-Za-z_$][\\w$]*)\\s*\\(");
-                        if (calls.Count > 0) header = calls[calls.Count - 1].Groups[1].Value;
-                    }
+                    string head = end > 0 ? line.Substring(end + 2) : "";
+                    current = css ? null : Defined(head);
                     continue;
                 }
-                if ((line.StartsWith("+") || line.StartsWith("-")) && !line.StartsWith("+++") && !line.StartsWith("---"))
-                {
-                    Match m = definition.Match(line.Substring(1));
-                    if (m.Success) { add(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value); defined = true; }
-                }
+                if (!inside || line.Length < 2 || (line[0] != '+' && line[0] != '-')) continue;
+                string text = line.Substring(1), n = css ? Selector(text) : Defined(text);
+                if (n != null) { current = n; (line[0] == '+' ? added : removed).Add(n); }
+                if (current == null || text.Trim().Length < 2) continue;
+                int w;
+                weight.TryGetValue(current, out w);
+                weight[current] = w + 1;
             }
-            closeBlock();
-            if (found.Count == 0) return null;
-            return found.Count > 3 ? string.Join(", ", found.Take(3)) + " and " + (found.Count - 3) + " more" : string.Join(", ", found);
+            Func<IEnumerable<string>, List<string>> ranked = names => names.OrderByDescending(n => weight.ContainsKey(n) ? weight[n] : 0).ToList();
+            List<string> fresh = ranked(added.Where(n => !removed.Contains(n))), gone = ranked(removed.Where(n => !added.Contains(n)));
+            // One gone and one new is a rename
+            if (fresh.Count == 1 && gone.Count == 1) return "replace " + gone[0] + " with " + fresh[0] + " in " + name;
+            List<string> old = ranked(weight.Keys.Where(n => !fresh.Contains(n) && !gone.Contains(n)));
+            // New names say most, unless the bulk of the edit went into what was already there
+            int into = fresh.Sum(n => weight.ContainsKey(n) ? weight[n] : 0), touched = old.Sum(n => weight[n]);
+            if (fresh.Count > 0 && into * 2 >= touched) return "add " + JoinList(fresh, 3) + " to " + name;
+            if (old.Count > 0) return "update " + JoinList(old, 3) + " in " + name;
+            if (gone.Count > 0) return "remove " + JoinList(gone, 3) + " from " + name;
+            return fresh.Count > 0 ? "add " + JoinList(fresh, 3) + " to " + name : null;
+        }
+
+        static string Selector(string line)
+        {
+            Match m = Regex.Match(line, "^\\s*([.#][\\w-]+)[^{};]*\\{");
+            return m.Success ? m.Groups[1].Value : null;
         }
 
         static string JoinList(List<string> names, int max)
@@ -2011,19 +2428,30 @@ namespace LaunchWick
 
         static string JoinNames(List<Change> items)
         {
-            // One or two changed files: name the functions and classes the edit touched, from git's own diff
-            if (items.Count <= 2 && items.All(f => f.Kind == "changed"))
-                return JoinList(items.Select(f => { string m = Members(f); return m == null ? Label(f.Path) : Leaf(f.Path) + " (" + m + ")"; }).Distinct().ToList(), 2);
-            List<string> names = items.Select(f => Label(f.Path)).Distinct().ToList();
-            if (names.Count <= 3) return JoinList(names, 3);
-            // Many files: name the folders they sit in instead ("drift, rules, window and tests")
-            names = items.Select(f =>
+            // Pictures and sounds count; their names say little
+            Regex media = new Regex("\\.(png|jpe?g|webp|gif|svg|ico|mp4|wav|mp3|ogg)$", RegexOptions.IgnoreCase);
+            int pictures = items.Count(f => media.IsMatch(f.Path));
+            string tail = null;
+            if (pictures > 1)
             {
-                string label = Label(f.Path);
-                if (label == "docs" || label == "package version") return label;
-                string folder = Folder(f.Path);
-                return folder.Length > 0 ? folder : label;
-            }).Distinct().ToList();
+                tail = Count(pictures, items.Any(f => Regex.IsMatch(f.Path, "\\.(mp4|wav|mp3|ogg)$", RegexOptions.IgnoreCase)) ? "media file" : "image");
+                items = items.Where(f => !media.IsMatch(f.Path)).ToList();
+                if (items.Count == 0) return tail;
+            }
+            List<string> names = items.Select(f => Label(f.Path)).Distinct().ToList();
+            if (names.Count > 3)
+            {
+                // Many files: name the folders they sit in instead ("drift, rules, window and tests")
+                names = items.Select(f =>
+                {
+                    string label = Label(f.Path);
+                    if (label == "docs" || label == "package version") return label;
+                    string folder = Folder(f.Path);
+                    // "src" says nothing; the file itself does
+                    return folder.Length > 0 && !Regex.IsMatch(folder, "^(src|public|assets|scripts|_.*|\\..*)$") ? folder : label;
+                }).Distinct().ToList();
+            }
+            if (tail != null) names.Insert(Math.Min(names.Count, 3), tail);
             return JoinList(names, 4);
         }
     }
@@ -2412,6 +2840,7 @@ namespace LaunchWick
             { "Discard", "Discard uncommitted changes in {0}" },
             { "Run", "Run {0} locally" },
             { "Build", "Build {0}" },
+            { "Install", "Install {0} on the connected Android device" },
             { "Commit", "Commit and push {0}" },
             { "Publish", "Publish {0}: develop goes live, still behind the access code" },
             { "Deploy", "Deploy {0}" },
@@ -2459,6 +2888,7 @@ namespace LaunchWick
             state.Projects = Tidy(state.Projects);
             BuildGrid();
             Remote.Apply(state.Remote, state.RemoteTeam, state.RemoteAud, () => state.Projects, () => repoChanges);
+            Relay.Apply(state.Phones);
 
             // Edits in the working tree are picked up every 30 seconds and whenever the panel gets focus
             dotTimer = new System.Windows.Forms.Timer { Interval = 30000 };
@@ -2510,6 +2940,8 @@ namespace LaunchWick
         {
             // Frees the port before the next LaunchWick, after an update or restart, wants it
             Remote.Stop();
+            Relay.Stop();
+            Sites.StopAll();
             SaveState();
             base.OnFormClosed(e);
         }
@@ -2569,6 +3001,8 @@ namespace LaunchWick
             // Collapsed, the tab keeps only the name, unfold and close, at the width a folded RibbonFeed has
             reload.Visible = !state.Collapsed;
             settings.Visible = !state.Collapsed;
+            // The name keeps 8 pixels from the reload button; folded there is none, and they would push the tab past its width
+            title.Margin = Look.P(3, 5, state.Collapsed ? 0 : 8, 0);
             header.MinimumSize = new Size(state.Collapsed ? Look.S(FoldedWidth - pad[0] - pad[2]) : 0, 0);
             grid.Visible = !state.Collapsed;
             stack.PerformLayout();
@@ -3030,6 +3464,7 @@ namespace LaunchWick
             {
                 if (a.Builtin == null)
                 {
+                    if (a.Verb == "Build") { Build(project, a.Path); return; }
                     Process.Start(new ProcessStartInfo(a.Path) { WorkingDirectory = Path.GetDirectoryName(a.Path), UseShellExecute = true });
                     return;
                 }
@@ -3061,8 +3496,21 @@ namespace LaunchWick
                         break;
                     }
                     case "run":
-                        Scripts.Open(project, "cd /d \"" + a.Repo + "\"\r\necho Checking packages...\r\ncall npm install --no-fund --no-audit\r\ncall npm run dev -- --open");
+                    {
+                        int port = Sites.Shown(project);
+                        Scripts.Open(project, Scripts.RunSite(a.Repo, port) + " --open");
                         break;
+                    }
+                    case "install":
+                        InstallApk(a.Repo);
+                        break;
+                    case "run-worker":
+                    {
+                        int port = Sites.Shown(project);
+                        Scripts.Open(project, Scripts.RunWorker(a.Repo, port));
+                        OpenWhenReady(port);
+                        break;
+                    }
                     case "deploy":
                         Scripts.Open("Deploy " + project, "cd /d \"" + a.Repo + "\"\r\ncall npx wrangler@latest deploy");
                         break;
@@ -3097,16 +3545,35 @@ namespace LaunchWick
                         if (!UI.Ask(this, "Unveil " + project + "? Everything on develop goes live on main, and the full site becomes public for everyone, search engines included.", "Unveil", true)) return;
                         Scripts.Open("Unveil " + project, Scripts.Unveil(a.Repo));
                         break;
-                    case "offline":
-                        if (!UI.Ask(this, "Take " + project + " offline? This deletes its Cloudflare worker and its address. Deploy brings it back.", "Take offline", true)) return;
-                        Scripts.Open("Take " + project + " offline", "cd /d \"" + a.Repo + "\"\r\ncall npx wrangler@latest delete " + Projects.WorkerName(a.Repo));
-                        break;
                 }
             }
             catch (Exception e)
             {
                 UI.Say(this, a.Verb + " " + project + " did not start: " + e.Message);
             }
+        }
+
+        // Builds run without a console window; only a failed one shows what it said
+        void Build(string project, string bat)
+        {
+            string log = Scripts.TempFile("");
+            ProcessStartInfo info = new ProcessStartInfo("cmd.exe", "/c \"\"" + bat + "\" <nul >\"" + log + "\" 2>&1\"") { WorkingDirectory = Path.GetDirectoryName(bat), UseShellExecute = false, CreateNoWindow = true };
+            Process p = Process.Start(info);
+            Task.Factory.StartNew(() => { p.WaitForExit(); return p.ExitCode; }).ContinueWith(t =>
+            {
+                p.Dispose();
+                if (IsDisposed || t.Result == 0) return;
+                string said = "";
+                try
+                {
+                    using (StreamReader r = new StreamReader(new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))) said = r.ReadToEnd().Trim();
+                }
+                catch { }
+                // The bat's own "Press any key" has no window to press it in
+                said = Regex.Replace(said, "\\n[^\\n]*\\. \\. \\.\\s*$", "").Trim();
+                if (said.Length > 900) said = "..." + said.Substring(said.Length - 900);
+                UI.Say(this, "Build " + project + " failed.\n\n" + said);
+            }, TaskScheduler.FromCurrentSynchronizationContext());
         }
 
         static string RelativeProject(string repo, string project)
@@ -3152,6 +3619,59 @@ namespace LaunchWick
                 if (!t.Result && !UI.Ask(this, project + " does not answer at " + url + ".\n\nIts worker is probably offline or not deployed yet: Deploy puts it online.\n\nOpen the address anyway?", "Open", false)) return;
                 Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
             }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+
+        // Puts an APK on the phone or headset that is plugged in; with several, a menu asks which one
+        void InstallApk(string apk)
+        {
+            string adb = Android.Adb();
+            if (adb == null) { UI.Say(this, "adb was not found. It comes with Android Studio's SDK."); return; }
+            Cursor = Cursors.WaitCursor;
+            Task.Factory.StartNew(() => Android.Devices(adb)).ContinueWith(t =>
+            {
+                Cursor = Cursors.Default;
+                List<string[]> devices = t.Result;
+                if (devices.Count == 0) { UI.Say(this, "No Android device answers. Plug it in, turn on USB debugging in its developer options, and allow this PC when it asks."); return; }
+                if (devices.Count == 1) { InstallApk(adb, devices[0], apk); return; }
+                ContextMenuStrip menu = UI.Menu();
+                foreach (string[] d in devices) { string[] device = d; menu.Items.Add(d[1], null, (s, e) => InstallApk(adb, device, apk)); }
+                menu.Show(Cursor.Position);
+            }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+
+        void InstallApk(string adb, string[] device, string apk)
+        {
+            string name = Path.GetFileNameWithoutExtension(apk);
+            if (device[2] != "device") { UI.Say(this, device[1] + " has not allowed this PC yet. Unlock it, accept the USB debugging question and try again."); return; }
+            Cursor = Cursors.WaitCursor;
+            Task.Factory.StartNew(() => Android.Run(adb, "-s " + device[0] + " install -r \"" + apk + "\"", 300000)).ContinueWith(t =>
+            {
+                Cursor = Cursors.Default;
+                string said = t.Result;
+                if (Regex.IsMatch(said, "(?m)^Success")) { UI.Say(this, name + " is installed on " + device[1] + "."); return; }
+                if (said.Contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE")) said = "The copy on the device is signed with another key. Uninstall it there first, which also deletes its data.";
+                if (said.Contains("INSTALL_FAILED_VERSION_DOWNGRADE")) said = "The device already has a newer version.";
+                UI.Say(this, name + " was not installed on " + device[1] + ".\n\n" + (said.Length > 600 ? said.Substring(said.Length - 600) : said));
+            }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+
+        // Opens a local web app once its server listens; gives up after 3 minutes, when it failed or was closed
+        static void OpenWhenReady(int port)
+        {
+            Task.Factory.StartNew(() =>
+            {
+                DateTime end = DateTime.Now.AddMinutes(3);
+                while (DateTime.Now < end)
+                {
+                    try
+                    {
+                        using (TcpClient c = new TcpClient()) c.Connect(IPAddress.Loopback, port);
+                        Process.Start(new ProcessStartInfo("http://localhost:" + port) { UseShellExecute = true });
+                        return;
+                    }
+                    catch (SocketException) { Thread.Sleep(500); }
+                }
+            }, TaskCreationOptions.LongRunning);
         }
 
         // Any HTTP answer counts, a password or access-code page included; no answer at all means offline
@@ -3268,7 +3788,7 @@ namespace LaunchWick
 
         void ShowSettings()
         {
-            Dialog dlg = new Dialog(Program.Name + " settings");
+            Dialog dlg = new Dialog(Program.Name);
             FlowLayoutPanel body = dlg.Body;
             Pages pages = new Pages();
             body.Controls.Add(pages);
@@ -3359,8 +3879,67 @@ namespace LaunchWick
             scroll.Controls.Add(table);
             projects.Controls.Add(scroll);
 
+            // The LaunchWick app: pairing and removing count at once, without Save
+            FlowLayoutPanel app = pages.Page("\uE8EA", "Phone app");
+            Card phones = new Card(wide);
+            TextBox relayBox = new TextBox { Text = state.RelayHost };
+            Draw.Placeholder(relayBox, "Set up when you pair");
+            Action<Phone> showPhone = p =>
+            {
+                Button remove = UI.TextButton("Remove", false);
+                phones.Row(p.Name + (Relay.Online(p) ? ", connected" : ""), remove);
+                remove.AccessibleName = "Remove " + p.Name;
+                Control name = phones.Controls[phones.Controls.Count - 2];
+                remove.Click += (s, e) =>
+                {
+                    if (!UI.Ask(dlg, "Remove " + p.Name + "? It loses access to this PC at once.", "Remove", true)) return;
+                    Relay.Remove(p);
+                    state.Phones.Remove(p);
+                    SaveState();
+                    name.Visible = false;
+                    phones.Show(remove, false);
+                };
+            };
+            Button pair = UI.TextButton("Pair a phone", true);
+            pair.Click += (s, e) =>
+            {
+                string host = Relay.HostOf(relayBox.Text);
+                if (host.Length == 0)
+                {
+                    using (RelayDialog r = new RelayDialog())
+                    {
+                        if (r.ShowDialog(dlg) != DialogResult.OK) return;
+                        relayBox.Text = state.RelayHost = host = r.Host;
+                        SaveState();
+                    }
+                }
+                using (PairDialog d = new PairDialog(host))
+                {
+                    if (d.ShowDialog(dlg) != DialogResult.OK) return;
+                    state.RelayHost = host;
+                    state.Phones.Add(d.Paired);
+                    SaveState();
+                    Relay.Add(d.Paired);
+                    showPhone(d.Paired);
+                }
+            };
+            phones.Row("New phone", pair);
+            foreach (Phone p in state.Phones) showPhone(p);
+            app.Controls.Add(phones);
+
+            // Pairing sets the relay up; the address is there for whoever runs their own
+            Card meet = new Card(wide);
+            Button own = UI.TextButton("Change", false);
+            Frame relayFrame = new Frame(relayBox, Look.S(290), Look.InputHeight, true);
+            meet.Row("Relay", own);
+            meet.Row("Relay address", relayFrame);
+            meet.Show(relayFrame, false);
+            own.AccessibleName = "Change the relay address";
+            own.Click += (s, e) => { meet.Show(own, false); meet.Show(relayFrame, true); relayBox.Focus(); };
+            app.Controls.Add(meet);
+
             // The phone remote answers only through Cloudflare Access; both values come from its Zero Trust dashboard
-            FlowLayoutPanel phone = pages.Page("\uE8EA", "Phone remote");
+            FlowLayoutPanel phone = pages.Page("\uE774", "Phone remote");
             Card link = new Card(wide);
             Tick remote = new Tick { Switch = true, Checked = state.Remote };
             link.Row("Serve on localhost:" + Remote.Port, remote);
@@ -3482,6 +4061,7 @@ namespace LaunchWick
             bool rootChanged = !string.Equals(newRoot, Projects.Root, StringComparison.OrdinalIgnoreCase);
             if (rootChanged) state.Root = newRoot;
             if (startup.Checked != Startup.IsOn()) Startup.Set(startup.Checked);
+            state.RelayHost = Relay.HostOf(relayBox.Text);
             state.Remote = remote.Checked;
             state.RemoteTeam = Remote.TeamHost(teamBox.Text);
             state.RemoteAud = audBox.Text.Trim();
@@ -3556,7 +4136,7 @@ namespace LaunchWick
         class Job { public readonly StringBuilder Log = new StringBuilder(); public bool Done, Ok; }
 
         // The actions a phone can run; opening editors and running dev servers need the PC
-        static readonly string[] builtins = { "commit", "commit-all", "discard", "discard-all", "publish", "unveil", "deploy", "link" };
+        static readonly string[] builtins = { "commit", "commit-all", "discard", "discard-all", "publish", "unveil", "deploy", "link", "run", "run-worker" };
         static readonly string[] batVerbs = { "Publish", "Deploy", "Commit", "Build", "Unveil" };
 
 
@@ -3673,7 +4253,7 @@ namespace LaunchWick
                         Send(stream, 403, "text/plain; charset=utf-8", "LaunchWick only answers through your Cloudflare Access sign-in. Check the team name and audience tag in LaunchWick's settings.");
                         return;
                     }
-                    Route(stream, method, path, body);
+                    Handle(stream, method, path, body);
                 }
                 catch (Exception e) { Log("Request failed: " + e.Message); }
             }
@@ -3712,10 +4292,12 @@ namespace LaunchWick
             return true;
         }
 
-        static void Send(NetworkStream s, int code, string type, string text) { Send(s, code, type, Encoding.UTF8.GetBytes(text)); }
+        static void Send(Stream s, int code, string type, string text) { Send(s, code, type, Encoding.UTF8.GetBytes(text)); }
 
-        static void Send(NetworkStream s, int code, string type, byte[] data)
+        static void Send(Stream s, int code, string type, byte[] data)
         {
+            Answer kept = s as Answer;
+            if (kept != null) { kept.Code = code; kept.Type = type; kept.Write(data, 0, data.Length); return; }
             string status = code == 200 ? "OK" : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : "Bad Request";
             string head = "HTTP/1.1 " + code + " " + status + "\r\nContent-Type: " + type + "\r\nContent-Length: " + data.Length +
                 "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n";
@@ -3724,7 +4306,7 @@ namespace LaunchWick
             s.Write(data, 0, data.Length);
         }
 
-        static void Json(NetworkStream s, object o) { Send(s, 200, "application/json; charset=utf-8", new JavaScriptSerializer().Serialize(o)); }
+        static void Json(Stream s, object o) { Send(s, 200, "application/json; charset=utf-8", new JavaScriptSerializer().Serialize(o)); }
 
         static Dictionary<string, string> Query(string path)
         {
@@ -3739,7 +4321,7 @@ namespace LaunchWick
             return q;
         }
 
-        static void Route(NetworkStream s, string method, string path, string body)
+        public static void Handle(Stream s, string method, string path, string body)
         {
             string bare = path.Split('?')[0];
             Dictionary<string, string> q = Query(path);
@@ -3768,6 +4350,15 @@ namespace LaunchWick
                 lock (gate) jobs.TryGetValue(Get(q, "id"), out j);
                 if (j == null) { Send(s, 404, "text/plain", "No such job."); return; }
                 lock (j) Json(s, new Dictionary<string, object> { { "done", j.Done }, { "ok", j.Ok }, { "log", j.Log.ToString() } });
+                return;
+            }
+            if (method == "POST" && bare == "/api/site")
+            {
+                Dictionary<string, object> d = new JavaScriptSerializer().DeserializeObject(body) as Dictionary<string, object>;
+                string project = d == null || !d.ContainsKey("p") ? null : Convert.ToString(d["p"]);
+                ActionItem a = d == null ? null : Find(project, Convert.ToString(d.ContainsKey("a") ? d["a"] : null));
+                if (a == null || a.Builtin != "run" && a.Builtin != "run-worker") { Send(s, 404, "text/plain", "That action is gone. Refresh."); return; }
+                Json(s, Sites.Open(project, a));
                 return;
             }
             if (method == "POST" && bare == "/api/run")
@@ -3970,7 +4561,14 @@ namespace LaunchWick
             p.Exited += (s, e) =>
             {
                 p.WaitForExit();
-                lock (job) { job.Ok = p.ExitCode == 0; job.Done = true; }
+                string end;
+                lock (job)
+                {
+                    job.Ok = p.ExitCode == 0;
+                    job.Done = true;
+                    end = job.Log.ToString().Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).LastOrDefault(l => l.Trim().Length > 0) ?? "";
+                }
+                Relay.Tell(title, job.Ok, end.Length > 200 ? end.Substring(0, 200) : end);
                 try { File.Delete(file); } catch { }
                 p.Dispose();
             };
@@ -4055,6 +4653,922 @@ namespace LaunchWick
         }
     }
 
+    // ---------- Android devices ----------
+
+    static class Android
+    {
+        // Where Unity, Android Studio, Flutter and React Native leave their APKs, inside a project
+        static readonly string[] places = { "", "Builds", "Build", "app/build/outputs/apk/release", "app/build/outputs/apk/debug",
+            "android/app/build/outputs/apk/release", "android/app/build/outputs/apk/debug", "build/app/outputs/flutter-apk" };
+
+        // The newest APK of the project itself, and of each project one level inside it
+        public static List<string> Newest(string folder)
+        {
+            List<string> found = new List<string>();
+            try
+            {
+                foreach (string dir in new[] { folder }.Concat(Directory.GetDirectories(folder).OrderBy(d => d)))
+                {
+                    if (dir != folder && places.Contains(Path.GetFileName(dir))) continue;
+                    FileInfo apk = places.Select(p => Path.Combine(dir, p)).Where(Directory.Exists)
+                        .SelectMany(d => new DirectoryInfo(d).GetFiles("*.apk")).OrderByDescending(f => f.LastWriteTime).FirstOrDefault();
+                    if (apk != null) found.Add(apk.FullName);
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return found;
+        }
+
+        public static string Adb()
+        {
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            IEnumerable<string> sdks = new[] { Environment.GetEnvironmentVariable("ANDROID_HOME"), Environment.GetEnvironmentVariable("ANDROID_SDK_ROOT"), Path.Combine(local, "Android\\Sdk") }.Where(d => !string.IsNullOrEmpty(d)).Select(d => Path.Combine(d, "platform-tools"));
+            IEnumerable<string> path = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
+            foreach (string d in sdks.Concat(path))
+                try { string f = Path.Combine(d.Trim(new[] { '"', ' ' }), "adb.exe"); if (File.Exists(f)) return f; } catch (ArgumentException) { }
+            return null;
+        }
+
+        // Serial, name and state of each device that is plugged in
+        public static List<string[]> Devices(string adb)
+        {
+            // The server outlives this call. Started here without a captured output, it cannot hold up the next reads.
+            using (Process p = Process.Start(new ProcessStartInfo(adb, "start-server") { UseShellExecute = false, CreateNoWindow = true })) p.WaitForExit(20000);
+            List<string[]> list = new List<string[]>();
+            foreach (Match m in Regex.Matches(Run(adb, "devices -l", 20000), "(?m)^(\\S+)\\s+(device|unauthorized|offline)\\b(.*)$"))
+            {
+                Match model = Regex.Match(m.Groups[3].Value, "model:(\\S+)");
+                list.Add(new[] { m.Groups[1].Value, model.Success ? model.Groups[1].Value.Replace('_', ' ') : m.Groups[1].Value, m.Groups[2].Value });
+            }
+            return list;
+        }
+
+        public static string Run(string adb, string arguments, int wait)
+        {
+            StringBuilder said = new StringBuilder();
+            using (Process p = new Process { StartInfo = new ProcessStartInfo(adb, arguments) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true } })
+            {
+                DataReceivedEventHandler add = (s, e) => { if (e.Data != null) lock (said) said.AppendLine(e.Data); };
+                p.OutputDataReceived += add;
+                p.ErrorDataReceived += add;
+                p.Start();
+                p.BeginOutputReadLine();
+                p.BeginErrorReadLine();
+                if (!p.WaitForExit(wait)) { try { p.Kill(); } catch { } return "adb did not finish in time."; }
+                p.WaitForExit();
+            }
+            lock (said) return said.ToString().Trim();
+        }
+    }
+
+    // ---------- phone app ----------
+
+    // A paired phone: its name, the secret the two share, and the relay they meet on
+    class Phone
+    {
+        public string Name, Key, Host;
+    }
+
+    // Keeps one connection per paired phone to the relay, and answers what the phone asks. Both sides only dial out,
+    // so there is no port to open and no domain to own. The relay passes on messages it cannot read.
+    static class Relay
+    {
+        static readonly object gate = new object();
+        static readonly List<PhoneLink> links = new List<PhoneLink>();
+
+        public static void Apply(IEnumerable<Phone> phones)
+        {
+            Stop();
+            foreach (Phone p in phones) Add(p);
+        }
+
+        public static void Add(Phone p) { lock (gate) links.Add(new PhoneLink(p, null)); }
+
+        // Cuts the phone off at once: its secret is gone from this PC, so nothing it sends is understood
+        public static void Remove(Phone p)
+        {
+            lock (gate) foreach (PhoneLink l in links.Where(x => x.Phone == p).ToList()) { l.Stop(); links.Remove(l); }
+        }
+
+        public static bool Online(Phone p) { lock (gate) return links.Any(l => l.Phone == p && l.PhoneThere); }
+
+        // Tells every paired phone that something it can start has ended
+        public static void Tell(string title, bool ok, string text) { lock (gate) foreach (PhoneLink l in links) l.Tell(title, ok, text); }
+
+        public static void Stop()
+        {
+            lock (gate) { foreach (PhoneLink l in links) l.Stop(); links.Clear(); }
+        }
+
+        // "https://relay.name.workers.dev/" becomes "relay.name.workers.dev"
+        public static string HostOf(string address)
+        {
+            return Regex.Replace((address ?? "").Trim().ToLowerInvariant(), "^(https?|wss?)://", "").Split('/')[0];
+        }
+
+        public static string Secret()
+        {
+            byte[] b = new byte[32];
+            using (RandomNumberGenerator r = RandomNumberGenerator.Create()) r.GetBytes(b);
+            return Url64(b);
+        }
+
+        public static string Url64(byte[] b) { return Convert.ToBase64String(b).TrimEnd(new[] { '=' }).Replace('+', '-').Replace('/', '_'); }
+
+        public static byte[] Bytes(string s)
+        {
+            s = s.Replace('-', '+').Replace('_', '/');
+            return Convert.FromBase64String(s.PadRight((s.Length + 3) / 4 * 4, '='));
+        }
+    }
+
+    // Everything the two sides derive from their shared secret: the room on the relay, and an encryption
+    // and a signing key for each direction, so a message can never be sent back to the side it came from
+    class LinkKeys
+    {
+        public readonly string Room;
+        readonly byte[] sealKey, sealMac, openKey, openMac;
+
+        public LinkKeys(string secret)
+        {
+            byte[] k = Relay.Bytes(secret);
+            if (k.Length != 32) throw new ArgumentException("The secret must be 32 bytes.");
+            Room = Relay.Url64(Mac(k, "room")).Substring(0, 22);
+            sealKey = Mac(k, "pc encrypt"); sealMac = Mac(k, "pc sign");
+            openKey = Mac(k, "phone encrypt"); openMac = Mac(k, "phone sign");
+        }
+
+        static byte[] Mac(byte[] key, string label) { using (HMACSHA256 h = new HMACSHA256(key)) return h.ComputeHash(Encoding.ASCII.GetBytes(label)); }
+
+        // A random start, the encrypted message, then a signature over both
+        public byte[] Seal(byte[] plain)
+        {
+            using (Aes aes = Aes.Create())
+            using (HMACSHA256 h = new HMACSHA256(sealMac))
+            {
+                aes.Key = sealKey;
+                aes.GenerateIV();
+                byte[] body;
+                using (ICryptoTransform t = aes.CreateEncryptor()) body = aes.IV.Concat(t.TransformFinalBlock(plain, 0, plain.Length)).ToArray();
+                return body.Concat(h.ComputeHash(body)).ToArray();
+            }
+        }
+
+        // The message, or null when it was not made with this secret
+        public byte[] Open(byte[] data)
+        {
+            int n = data.Length - 32;
+            if (n < 32 || n % 16 != 0) return null;
+            using (HMACSHA256 h = new HMACSHA256(openMac))
+            {
+                byte[] sign = h.ComputeHash(data, 0, n);
+                int diff = 0;
+                for (int i = 0; i < 32; i++) diff |= sign[i] ^ data[n + i];
+                if (diff != 0) return null;
+            }
+            using (Aes aes = Aes.Create())
+            {
+                aes.Key = openKey;
+                aes.IV = data.Take(16).ToArray();
+                using (ICryptoTransform t = aes.CreateDecryptor()) return t.TransformFinalBlock(data, 16, n - 16);
+            }
+        }
+    }
+
+    // One connection to the relay, for a paired phone or for a code on screen that waits to be scanned
+    class PhoneLink
+    {
+        public readonly Phone Phone;
+        public volatile bool PhoneThere;
+        // Why the relay cannot be reached, or null
+        public volatile string Problem;
+        readonly LinkKeys keys;
+        readonly Action<string, string> paired;
+        readonly object sending = new object();
+        readonly ManualResetEvent stopped = new ManualResetEvent(false);
+        volatile ClientWebSocket socket;
+        public bool Connected { get { return socket != null; } }
+        DateTime heard;
+        volatile string session;
+        double last;
+
+        // With paired set, this link only accepts a phone's name and new secret, and nothing else
+        public PhoneLink(Phone phone, Action<string, string> paired)
+        {
+            Phone = phone;
+            this.paired = paired;
+            keys = new LinkKeys(phone.Key);
+            new Thread(Run) { IsBackground = true, Name = "LaunchWick phone link" }.Start();
+            new Thread(Beat) { IsBackground = true, Name = "LaunchWick phone link pings" }.Start();
+        }
+
+        public void Stop()
+        {
+            stopped.Set();
+            PhoneThere = false;
+            ClientWebSocket s = socket;
+            if (s == null) return;
+            // Off the panel's thread: a goodbye lets the last answer arrive, but may take a moment
+            Task.Factory.StartNew(() =>
+            {
+                try { lock (sending) s.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None).Wait(2000); } catch { }
+                Thread.Sleep(500);
+                s.Abort();
+            });
+        }
+
+        void Run()
+        {
+            int wait = 2;
+            while (!stopped.WaitOne(0))
+            {
+                try
+                {
+                    ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+                    using (ClientWebSocket s = new ClientWebSocket())
+                    using (CancellationTokenSource slow = new CancellationTokenSource(20000))
+                    {
+                        // A relay on this PC, for development, has no certificate
+                        string scheme = Phone.Host.StartsWith("127.0.0.1") ? "ws://" : "wss://";
+                        s.ConnectAsync(new Uri(scheme + Phone.Host + "/pc/" + keys.Room), slow.Token).Wait();
+                        heard = DateTime.UtcNow;
+                        socket = s;
+                        Problem = null;
+                        wait = 2;
+                        while (!stopped.WaitOne(0) && Receive(s)) { }
+                    }
+                }
+                catch (Exception e) { Problem = e.GetBaseException().Message; }
+                socket = null;
+                PhoneThere = false;
+                session = null;
+                CloseTubes();
+                stopped.WaitOne(wait * 1000);
+                wait = Math.Min(60, wait * 2);
+            }
+        }
+
+        // Without a sign of life for 75 seconds, after sleep for example, the connection is dead and starts over
+        void Beat()
+        {
+            int tick = 0;
+            while (!stopped.WaitOne(10000))
+            {
+                ClientWebSocket s = socket;
+                if (s == null) continue;
+                if ((DateTime.UtcNow - heard).TotalSeconds > 75) { s.Abort(); continue; }
+                if (++tick % 3 == 0) try { Send(s, Encoding.ASCII.GetBytes("ping"), WebSocketMessageType.Text); } catch { }
+            }
+        }
+
+        bool Receive(ClientWebSocket s)
+        {
+            byte[] buffer = new byte[16384];
+            using (MemoryStream m = new MemoryStream())
+            {
+                WebSocketReceiveResult r;
+                do
+                {
+                    r = s.ReceiveAsync(new ArraySegment<byte>(buffer), CancellationToken.None).Result;
+                    if (r.MessageType == WebSocketMessageType.Close) return false;
+                    m.Write(buffer, 0, r.Count);
+                    if (m.Length > 1048576) return false;
+                } while (!r.EndOfMessage);
+                heard = DateTime.UtcNow;
+                if (r.MessageType == WebSocketMessageType.Text)
+                {
+                    string word = Encoding.ASCII.GetString(m.ToArray());
+                    if (word == "off") { PhoneThere = false; session = null; CloseTubes(); }
+                    if (word == "on") Greet(s);
+                    return true;
+                }
+                byte[] plain = null;
+                try { plain = keys.Open(m.ToArray()); } catch (CryptographicException) { }
+                if (plain != null) Handle(s, new JavaScriptSerializer().DeserializeObject(Encoding.UTF8.GetString(plain)) as Dictionary<string, object>);
+                return true;
+            }
+        }
+
+        // Every visit gets its own session name. Requests must repeat it and count up, so the relay cannot replay an old one.
+        void Greet(ClientWebSocket s)
+        {
+            CloseTubes(); // they belong to the last visit
+            session = Relay.Secret();
+            last = 0;
+            Reply(s, new Dictionary<string, object> { { "hello", session }, { "pc", Environment.MachineName } }, new byte[0]);
+            PhoneThere = true;
+            if (paired == null) TellNews();
+        }
+
+        // News waits here until the phone confirms it, so a dropped connection loses nothing. After 10 minutes it is old.
+        class News { public string Id; public DateTime At; public Dictionary<string, object> Header; }
+        readonly List<News> news = new List<News>();
+
+        public void Tell(string title, bool ok, string text)
+        {
+            string id = Guid.NewGuid().ToString("N");
+            News n = new News { Id = id, At = DateTime.UtcNow, Header = new Dictionary<string, object> { { "event", id }, { "title", title }, { "ok", ok }, { "text", text } } };
+            lock (news) news.Add(n);
+            ThreadPool.QueueUserWorkItem(delegate { TellNews(); });
+        }
+
+        void TellNews()
+        {
+            ClientWebSocket s = socket;
+            if (s == null || session == null) return;
+            List<News> now;
+            lock (news) { news.RemoveAll(n => (DateTime.UtcNow - n.At).TotalMinutes > 10); now = news.ToList(); }
+            try { foreach (News n in now) Reply(s, n.Header, new byte[0]); } catch { }
+        }
+
+        void Handle(ClientWebSocket s, Dictionary<string, object> d)
+        {
+            if (d == null) return;
+            string id = Text(d, "id"), visit = session;
+            double n;
+            if (visit == null || Text(d, "s") != visit || !double.TryParse(Text(d, "n"), out n) || n <= last) return;
+            last = n;
+            if (paired != null)
+            {
+                string secret = Text(d, "secret"), name = Regex.Replace(Text(d, "name"), "[^\\w .()'-]", "").Trim();
+                if (secret.Length != 43) return;
+                try { new LinkKeys(secret); } catch { return; }
+                session = null; // one phone per code
+                paired(name.Length == 0 ? "Phone" : name.Length > 40 ? name.Substring(0, 40) : name, secret);
+                Reply(s, new Dictionary<string, object> { { "paired", true } }, new byte[0]);
+                return;
+            }
+            string tube = Text(d, "tube");
+            if (tube.Length > 0) { Tubes(s, tube, d); return; }
+            string seen = Text(d, "seen");
+            if (seen.Length > 0) { lock (news) news.RemoveAll(x => x.Id == seen); return; }
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                Answer a = new Answer();
+                try { Remote.Handle(a, Text(d, "method"), Text(d, "path"), Text(d, "body")); }
+                catch (Exception e) { a = new Answer { Code = 500, Type = "text/plain" }; byte[] b = Encoding.UTF8.GetBytes(e.Message); a.Write(b, 0, b.Length); }
+                try { Reply(s, new Dictionary<string, object> { { "id", id }, { "code", a.Code }, { "type", a.Type } }, a.ToArray()); } catch { }
+            });
+        }
+
+        // ---------- local sites: each connection the phone's browser makes becomes one here ----------
+
+        readonly Dictionary<string, Tube> tubes = new Dictionary<string, Tube>();
+
+        void CloseTubes()
+        {
+            List<Tube> all;
+            lock (tubes) { all = tubes.Values.ToList(); tubes.Clear(); }
+            foreach (Tube t in all) t.Close();
+        }
+
+        // Called in the order the phone sent them, so nothing here may wait
+        void Tubes(ClientWebSocket s, string id, Dictionary<string, object> d)
+        {
+            Tube t;
+            lock (tubes) tubes.TryGetValue(id, out t);
+            if (d.ContainsKey("port"))
+            {
+                int port;
+                IPAddress at = t == null && int.TryParse(Text(d, "port"), out port) ? Sites.At(port) : null;
+                int count;
+                lock (tubes) count = tubes.Count;
+                // Only sites that LaunchWick runs, never another port of this PC
+                if (at == null || count >= 64) { ThreadPool.QueueUserWorkItem(delegate { EndTube(s, id); }); return; }
+                port = int.Parse(Text(d, "port"));
+                t = new Tube(at, port, (data, n) =>
+                {
+                    byte[] part = data;
+                    if (n < data.Length) { part = new byte[n]; Buffer.BlockCopy(data, 0, part, 0, n); }
+                    Reply(s, new Dictionary<string, object> { { "tube", id } }, part);
+                }, () => { lock (tubes) tubes.Remove(id); EndTube(s, id); });
+                lock (tubes) tubes[id] = t;
+                t.Start();
+                return;
+            }
+            if (t == null) return;
+            if (d.ContainsKey("data")) t.Write(Convert.FromBase64String(Text(d, "data")));
+            if (d.ContainsKey("got")) t.Got(Convert.ToInt32(d["got"]));
+            if (d.ContainsKey("end")) t.Write(null);
+        }
+
+        void EndTube(ClientWebSocket s, string id)
+        {
+            try { Reply(s, new Dictionary<string, object> { { "tube", id }, { "end", true } }, new byte[0]); } catch { }
+        }
+
+        static string Text(Dictionary<string, object> d, string key) { object v; return d.TryGetValue(key, out v) ? Convert.ToString(v) : ""; }
+
+        // The length of the header in 4 bytes, the header as JSON, then the body as it is
+        void Reply(ClientWebSocket s, Dictionary<string, object> header, byte[] body)
+        {
+            byte[] head = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(header));
+            byte[] size = { (byte)(head.Length >> 24), (byte)(head.Length >> 16), (byte)(head.Length >> 8), (byte)head.Length };
+            Send(s, keys.Seal(size.Concat(head).Concat(body).ToArray()), WebSocketMessageType.Binary);
+        }
+
+        void Send(ClientWebSocket s, byte[] data, WebSocketMessageType type)
+        {
+            lock (sending)
+                if (!s.SendAsync(new ArraySegment<byte>(data), type, true, CancellationToken.None).Wait(20000)) s.Abort();
+        }
+    }
+
+    // One connection from the phone's browser to a site on this PC
+    class Tube
+    {
+        // How much may be on its way to the phone, so a large file does not pile up at the relay
+        const int Window = 524288;
+        readonly IPAddress at;
+        readonly int port;
+        readonly Action<byte[], int> send;
+        readonly Action ended;
+        readonly TcpClient client;
+        readonly System.Collections.Concurrent.BlockingCollection<byte[]> toSite = new System.Collections.Concurrent.BlockingCollection<byte[]>();
+        readonly object gate = new object();
+        int room = Window;
+        bool closed;
+
+        public Tube(IPAddress at, int port, Action<byte[], int> send, Action ended)
+        {
+            this.at = at; this.port = port; this.send = send; this.ended = ended;
+            client = new TcpClient(at.AddressFamily) { NoDelay = true };
+        }
+
+        public void Start() { new Thread(Run) { IsBackground = true, Name = "LaunchWick site" }.Start(); }
+
+        // null means the phone closed its side
+        public void Write(byte[] data)
+        {
+            lock (gate) if (closed) return;
+            if (toSite.Count > 512) { Close(); return; } // the site stopped reading
+            toSite.Add(data);
+        }
+
+        public void Got(int n) { lock (gate) { room += n; Monitor.PulseAll(gate); } }
+
+        public void Close()
+        {
+            lock (gate) { if (closed) return; closed = true; Monitor.PulseAll(gate); }
+            toSite.Add(null);
+            client.Close();
+        }
+
+        void Run()
+        {
+            Sites.Visit(port, 1);
+            try
+            {
+                client.Connect(at, port);
+                NetworkStream site = client.GetStream();
+                new Thread(() => Upload(site)) { IsBackground = true, Name = "LaunchWick site upload" }.Start();
+                byte[] buffer = new byte[65536];
+                while (true)
+                {
+                    int most;
+                    lock (gate) { while (room <= 0 && !closed) Monitor.Wait(gate); if (closed) break; most = Math.Min(room, buffer.Length); }
+                    int n = site.Read(buffer, 0, most);
+                    if (n == 0) break;
+                    lock (gate) room -= n;
+                    send(buffer, n);
+                }
+            }
+            catch { } // either side may go at any time
+            finally { Close(); Sites.Visit(port, -1); ended(); }
+        }
+
+        void Upload(NetworkStream site)
+        {
+            try { for (byte[] data = toSite.Take(); data != null; data = toSite.Take()) site.Write(data, 0, data.Length); }
+            catch { }
+            Close();
+        }
+    }
+
+    // The web projects that run on this PC: from the panel in a window, or for a phone without one
+    static class Sites
+    {
+        class Site
+        {
+            public int Port;
+            public IPAddress At;       // the localhost address it answers on, once it does
+            public Process Process;    // null when it runs in its own window
+            public IntPtr Group;
+            public StringBuilder Log = new StringBuilder();
+            public int Visitors;
+            public DateTime Used = DateTime.UtcNow;
+        }
+
+        static readonly object gate = new object();
+        static readonly Dictionary<string, Site> sites = new Dictionary<string, Site>();
+        static System.Threading.Timer idle;
+
+        // The panel is about to run this project in a window. A hidden copy makes way for it.
+        public static int Shown(string project)
+        {
+            Site old;
+            lock (gate) if (sites.TryGetValue(project, out old)) sites.Remove(project);
+            if (old != null) End(old);
+            Site s = new Site { Port = Projects.LocalPort(project) };
+            lock (gate) sites[project] = s;
+            return s.Port;
+        }
+
+        // Starts the project if it does not run yet. The phone asks again until it is ready, or has failed.
+        public static object Open(string project, ActionItem a)
+        {
+            Site s;
+            lock (gate)
+            {
+                if (!sites.TryGetValue(project, out s) || s.Process == null && !Look(s) && (s.At != null || (DateTime.UtcNow - s.Used).TotalMinutes > 3))
+                {
+                    s = new Site { Port = Projects.LocalPort(project) };
+                    Start(s, a.Builtin == "run-worker" ? Scripts.RunWorker(a.Repo, s.Port) : Scripts.RunSite(a.Repo, s.Port));
+                    sites[project] = s;
+                }
+            }
+            bool ready = Look(s), failed = !ready && s.Process != null && s.Process.HasExited;
+            if (failed) { lock (gate) sites.Remove(project); End(s); }
+            string log;
+            lock (s.Log) log = Regex.Replace(s.Log.ToString(), "\x1b\\[[0-9;]*[A-Za-z]", "");
+            // Some dev servers run only once per project and say where. That one is opened, and left running.
+            Match other = Regex.Match(log, "already running[\\s\\S]*?http://(?:localhost|127\\.0\\.0\\.1|\\[::1\\]):(\\d{2,5})");
+            if (failed && other.Success)
+            {
+                Site there = new Site { Port = int.Parse(other.Groups[1].Value) };
+                if (there.Port < 65536 && Look(there))
+                {
+                    lock (gate) sites[project] = there;
+                    s = there;
+                    ready = true;
+                    failed = false;
+                }
+            }
+            if (ready) s.Used = DateTime.UtcNow;
+            return new Dictionary<string, object> { { "ready", ready }, { "failed", failed }, { "port", s.Port }, { "log", log.Length > 4000 ? log.Substring(log.Length - 4000) : log } };
+        }
+
+        // Where a site listens, or null for a port that is not one of these sites
+        public static IPAddress At(int port) { lock (gate) return sites.Values.Where(s => s.Port == port).Select(s => s.At).FirstOrDefault(); }
+
+        public static void Visit(int port, int change)
+        {
+            lock (gate) foreach (Site s in sites.Values) if (s.Port == port) { s.Visitors += change; s.Used = DateTime.UtcNow; }
+        }
+
+        public static void StopAll()
+        {
+            List<Site> all;
+            lock (gate) { all = sites.Values.ToList(); sites.Clear(); }
+            foreach (Site s in all) End(s);
+        }
+
+        static bool Look(Site s)
+        {
+            foreach (IPAddress at in new[] { IPAddress.IPv6Loopback, IPAddress.Loopback })
+                try
+                {
+                    using (TcpClient c = new TcpClient(at.AddressFamily))
+                    {
+                        // Windows takes two seconds to say that nothing listens
+                        if (!c.ConnectAsync(at, s.Port).Wait(300)) continue;
+                        s.At = at;
+                        return true;
+                    }
+                }
+                catch (AggregateException) { }
+            return false;
+        }
+
+        static void Start(Site s, string script)
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "LaunchWick");
+            Directory.CreateDirectory(dir);
+            string file = Path.Combine(dir, "site-" + Guid.NewGuid().ToString("N") + ".cmd");
+            File.WriteAllText(file, "@echo off\r\n" + script + "\r\n", new UTF8Encoding(false));
+            ProcessStartInfo info = new ProcessStartInfo("cmd.exe", "/c \"" + file + "\"")
+            {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
+                StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
+            };
+            info.EnvironmentVariables["NO_COLOR"] = "1";
+            info.EnvironmentVariables["WRANGLER_SEND_METRICS"] = "false";
+            Process p = new Process { StartInfo = info };
+            DataReceivedEventHandler add = (o, e) => { if (e.Data != null) lock (s.Log) { if (s.Log.Length > 100000) s.Log.Remove(0, 50000); s.Log.AppendLine(e.Data); } };
+            p.OutputDataReceived += add;
+            p.ErrorDataReceived += add;
+            p.Start();
+            s.Group = ProcessGroup.With(p);
+            s.Process = p;
+            p.StandardInput.Close();
+            p.BeginOutputReadLine();
+            p.BeginErrorReadLine();
+            if (idle == null) idle = new System.Threading.Timer(delegate { StopIdle(); }, null, 30000, 30000);
+        }
+
+        // A site that no phone has open for 10 minutes stops by itself
+        static void StopIdle()
+        {
+            List<Site> old;
+            lock (gate)
+            {
+                List<string> names = sites.Where(k => k.Value.Process != null && k.Value.Visitors <= 0 && (DateTime.UtcNow - k.Value.Used).TotalMinutes > 10).Select(k => k.Key).ToList();
+                old = names.Select(n => sites[n]).ToList();
+                foreach (string n in names) sites.Remove(n);
+            }
+            foreach (Site s in old) End(s);
+        }
+
+        static void End(Site s)
+        {
+            if (s.Process == null) return;
+            ProcessGroup.End(s.Group);
+            try
+            {
+                if (s.Process.WaitForExit(3000)) s.Process.WaitForExit(); // the second one waits for its last words
+                s.Process.Dispose();
+            }
+            catch { }
+        }
+    }
+
+    // A process with everything it starts, which ends as one. Windows also ends it when LaunchWick itself is gone.
+    static class ProcessGroup
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        struct Limits
+        {
+            public long PerProcessTime, PerJobTime;
+            public uint Flags;
+            public UIntPtr MinWorkingSet, MaxWorkingSet;
+            public uint ActiveProcesses;
+            public UIntPtr Affinity;
+            public uint Priority, Scheduling;
+            public ulong Io1, Io2, Io3, Io4, Io5, Io6;
+            public UIntPtr ProcessMemory, JobMemory, PeakProcess, PeakJob;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateJobObject(IntPtr security, string name);
+        [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr job, int kind, ref Limits limits, int size);
+        [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+        [DllImport("kernel32.dll")] static extern bool TerminateJobObject(IntPtr job, uint code);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+
+        public static IntPtr With(Process p)
+        {
+            IntPtr job = CreateJobObject(IntPtr.Zero, null);
+            Limits l = new Limits { Flags = 0x2000 }; // kill on close
+            SetInformationJobObject(job, 9, ref l, Marshal.SizeOf(typeof(Limits)));
+            AssignProcessToJobObject(job, p.Handle);
+            return job;
+        }
+
+        public static void End(IntPtr job) { TerminateJobObject(job, 1); CloseHandle(job); }
+    }
+
+    // What the remote answers, kept in memory for the relay instead of written to a browser
+    class Answer : MemoryStream
+    {
+        public int Code = 404;
+        public string Type = "text/plain";
+    }
+
+    // Puts the relay on the Cloudflare account of whoever uses this PC, with wrangler and without a console.
+    // wrangler cannot ask anything without one, so what it would ask comes back as an answer for the window to show.
+    class RelaySetup
+    {
+        public string Host, Problem, Page;                       // the address, or what is in the way and the page that solves it
+        public List<KeyValuePair<string, string>> Accounts;      // name and id, when there is more than one to choose from
+        IntPtr group;
+        bool cancelled;
+        readonly object gate = new object();
+
+        public void Run(string account, Action<string> say)
+        {
+            Host = Problem = Page = null;
+            Accounts = null;
+            string dir = Path.Combine(Path.GetTempPath(), "LaunchWick", "relay");
+            Directory.CreateDirectory(dir);
+            using (Stream from = typeof(RelaySetup).Assembly.GetManifestResourceStream("relay.js"))
+            using (FileStream to = File.Create(Path.Combine(dir, "relay.js"))) from.CopyTo(to);
+            File.WriteAllText(Path.Combine(dir, "wrangler.toml"),
+                "name = \"launchwick-relay\"\nmain = \"relay.js\"\ncompatibility_date = \"2025-09-01\"\nworkers_dev = true\n\n" +
+                "[[durable_objects.bindings]]\nname = \"ROOMS\"\nclass_name = \"Room\"\n\n[[migrations]]\ntag = \"v1\"\nnew_sqlite_classes = [\"Room\"]\n", new UTF8Encoding(false));
+
+            const string busy = "Putting the relay on your Cloudflare account. This takes about a minute.";
+            say(busy);
+            string said;
+            int code = Wrangler(dir, "deploy", account, null, out said);
+            if (code != 0 && Regex.IsMatch(said, "CLOUDFLARE_API_TOKEN|Authentication error|code: 10000"))
+            {
+                say("Log in to Cloudflare in your browser and click Allow. A free account is enough.");
+                bool opened = false;
+                code = Wrangler(dir, "login --browser=false", null, line =>
+                {
+                    Match m = Regex.Match(line, "https://dash\\.cloudflare\\.com/oauth2/\\S+");
+                    if (!m.Success || opened) return;
+                    opened = true;
+                    Process.Start(new ProcessStartInfo(m.Value) { UseShellExecute = true });
+                }, out said);
+                if (code != 0) { Problem = "The Cloudflare login was not finished."; return; }
+                say(busy);
+                code = Wrangler(dir, "deploy", account, null, out said);
+            }
+            if (code == 44) { Problem = "This needs Node.js. Install it, restart LaunchWick and pair again."; Page = "https://nodejs.org/en/download"; return; }
+
+            Match page = Regex.Match(said, "https://dash\\.cloudflare\\.com/\\S*workers/onboarding");
+            if (code != 0 && page.Success)
+            {
+                Problem = "Your Cloudflare account has no workers.dev name yet. Choose one on the page that opens, then try again.";
+                Page = page.Value;
+                return;
+            }
+            if (code != 0 && said.Contains("More than one account"))
+            {
+                Accounts = Regex.Matches(said, "`([^`]+)`: `([0-9a-f]{32})`").Cast<Match>().Select(m => new KeyValuePair<string, string>(m.Groups[1].Value, m.Groups[2].Value)).ToList();
+                if (Accounts.Count > 0) { Problem = "Which Cloudflare account should hold the relay?"; return; }
+                Accounts = null;
+            }
+            Match at = Regex.Match(said, "https://(launchwick-relay\\.[a-z0-9-]+\\.workers\\.dev)");
+            if (code != 0 || !at.Success)
+            {
+                Match error = Regex.Match(said, "\\[ERROR\\]\\s*(.+)");
+                Problem = "The relay could not be set up: " + (error.Success ? error.Groups[1].Value.Trim() : "Cloudflare gave no address.");
+                return;
+            }
+            // A new address takes a moment to work
+            say("Waiting for the relay to answer.");
+            for (DateTime end = DateTime.UtcNow.AddMinutes(1); !Answers(at.Groups[1].Value) && DateTime.UtcNow < end && !cancelled; ) Thread.Sleep(2000);
+            Host = at.Groups[1].Value;
+        }
+
+        public void Cancel()
+        {
+            lock (gate) { cancelled = true; if (group != IntPtr.Zero) ProcessGroup.End(group); group = IntPtr.Zero; }
+        }
+
+        // 44 when npx is missing
+        int Wrangler(string dir, string command, string account, Action<string> onLine, out string said)
+        {
+            string file = Path.Combine(dir, "run.cmd");
+            File.WriteAllText(file, "@echo off\r\nwhere npx >nul 2>nul || exit /b 44\r\ncall npx --yes wrangler@latest " + command + "\r\n", new UTF8Encoding(false));
+            ProcessStartInfo info = new ProcessStartInfo("cmd.exe", "/c \"" + file + "\"")
+            {
+                WorkingDirectory = dir, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
+                StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
+            };
+            info.EnvironmentVariables["NO_COLOR"] = "1";
+            info.EnvironmentVariables["WRANGLER_HIDE_BANNER"] = "true";
+            info.EnvironmentVariables["WRANGLER_SEND_METRICS"] = "false";
+            if (account != null) info.EnvironmentVariables["CLOUDFLARE_ACCOUNT_ID"] = account;
+            StringBuilder log = new StringBuilder();
+            using (Process p = new Process { StartInfo = info })
+            {
+                DataReceivedEventHandler add = (s, e) =>
+                {
+                    if (e.Data == null) return;
+                    string line = Regex.Replace(e.Data, "\x1b\\[[0-9;]*[A-Za-z]", "");
+                    lock (log) log.AppendLine(line);
+                    if (onLine != null) onLine(line);
+                };
+                p.OutputDataReceived += add;
+                p.ErrorDataReceived += add;
+                lock (gate)
+                {
+                    if (cancelled) { said = ""; return 1; }
+                    p.Start();
+                    group = ProcessGroup.With(p);
+                }
+                p.StandardInput.Close();
+                p.BeginOutputReadLine();
+                p.BeginErrorReadLine();
+                p.WaitForExit();
+                lock (gate) { if (group != IntPtr.Zero) ProcessGroup.End(group); group = IntPtr.Zero; }
+                lock (log) said = log.ToString();
+                return p.ExitCode;
+            }
+        }
+
+        // The relay greets every visitor with its name
+        static bool Answers(string host)
+        {
+            try
+            {
+                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+                HttpWebRequest request = (HttpWebRequest)WebRequest.Create("https://" + host + "/");
+                request.Timeout = 6000;
+                using (request.GetResponse()) return false;
+            }
+            catch (WebException e)
+            {
+                if (e.Response == null) return false;
+                using (StreamReader r = new StreamReader(e.Response.GetResponseStream())) return r.ReadToEnd().Contains("LaunchWick relay");
+            }
+        }
+    }
+
+    // The first pairing on a PC: shows how far the relay is, and asks only what Cloudflare needs to know
+    class RelayDialog : Dialog
+    {
+        public string Host;
+        readonly RelaySetup setup = new RelaySetup();
+        readonly Label status;
+        readonly Picker accounts = UI.Pick(320);
+        readonly Button next = UI.TextButton("Try again", true);
+        string account;
+
+        public RelayDialog() : base("Pair a phone")
+        {
+            Label what = UI.Text("Your phone and this PC meet at a small relay on your own Cloudflare account. It passes on messages that it cannot read. This is needed once.", Look.Body, Look.Ink);
+            what.MaximumSize = new Size(Look.S(340), 0);
+            what.Margin = Look.P(0, 0, 0, 14);
+            Body.Controls.Add(what);
+            status = UI.Text("", Look.Body, Look.Muted);
+            status.MaximumSize = new Size(Look.S(340), 0);
+            Body.Controls.Add(status);
+            accounts.Margin = Look.P(0, 10, 0, 0);
+            accounts.Visible = false;
+            Body.Controls.Add(accounts);
+            next.Visible = false;
+            next.Click += (s, e) =>
+            {
+                if (setup.Accounts != null) account = setup.Accounts[accounts.SelectedIndex].Value;
+                Begin();
+            };
+            Button cancel = UI.TextButton("Cancel", false);
+            cancel.DialogResult = DialogResult.Cancel;
+            Body.Controls.Add(Buttons(next, cancel));
+            CancelButton = cancel;
+            Shown += (s, e) => Begin();
+            FormClosed += (s, e) => setup.Cancel();
+        }
+
+        void Begin()
+        {
+            next.Visible = accounts.Visible = false;
+            Task.Factory.StartNew(() => setup.Run(account, say => Later(() => status.Text = say)), TaskCreationOptions.LongRunning).ContinueWith(t => Later(() =>
+            {
+                if (t.Exception != null) setup.Problem = "The relay could not be set up: " + t.Exception.InnerException.Message;
+                if (setup.Host != null) { Host = setup.Host; DialogResult = DialogResult.OK; return; }
+                status.Text = setup.Problem;
+                next.Text = setup.Accounts != null ? "Continue" : "Try again";
+                next.Visible = true;
+                if (setup.Page != null) Process.Start(new ProcessStartInfo(setup.Page) { UseShellExecute = true });
+                if (setup.Accounts == null) return;
+                accounts.Items.Clear();
+                foreach (KeyValuePair<string, string> a in setup.Accounts) accounts.Items.Add(a.Key);
+                accounts.SelectedIndex = 0;
+                accounts.Visible = true;
+            }));
+        }
+
+        // The window may be closed before the work on another thread ends
+        void Later(Action action)
+        {
+            try { BeginInvoke((Action)(() => { if (!IsDisposed && Visible) action(); })); }
+            catch (InvalidOperationException) { }
+        }
+    }
+
+    // Shows the code to scan, and closes when a phone has paired
+    class PairDialog : Dialog
+    {
+        public Phone Paired;
+        readonly PhoneLink link;
+
+        public PairDialog(string host) : base("Pair a phone")
+        {
+            // This secret lasts as long as the window. The phone answers with a new one, so a photo of the code is worthless later.
+            string secret = Relay.Secret();
+            Label how = UI.Text("Open LaunchWick on your phone, tap Scan code and point it here.", Look.Body, Look.Ink);
+            how.MaximumSize = new Size(Look.S(280), 0);
+            how.Margin = Look.P(0, 0, 0, 14);
+            Body.Controls.Add(how);
+            int side = Look.S(280);
+            Body.Controls.Add(new PictureBox { SizeMode = PictureBoxSizeMode.CenterImage, Size = new Size(side, side), BackColor = Color.White, Margin = Padding.Empty, Image = Qr.Picture("launchwick://" + host + "/" + secret, side, Color.Black, Color.White) });
+            Label status = UI.Text("Connecting to the relay...", Look.Small, Look.Muted);
+            status.MaximumSize = new Size(side, 0);
+            status.Margin = Look.P(0, 12, 0, 0);
+            Body.Controls.Add(status);
+            Button cancel = UI.TextButton("Cancel", false);
+            cancel.DialogResult = DialogResult.Cancel;
+            Body.Controls.Add(Buttons(cancel));
+            CancelButton = cancel;
+
+            link = new PhoneLink(new Phone { Host = host, Key = secret }, (name, key) => { Paired = new Phone { Name = name, Key = key, Host = host }; });
+            System.Windows.Forms.Timer watch = new System.Windows.Forms.Timer { Interval = 300 };
+            watch.Tick += (s, e) =>
+            {
+                if (Paired != null) { watch.Stop(); DialogResult = DialogResult.OK; return; }
+                string say = link.Connected ? "Waiting for your phone." : link.Problem != null ? "The relay does not answer: " + link.Problem : "Connecting to the relay...";
+                if (status.Text != say) status.Text = say;
+            };
+            watch.Start();
+            FormClosed += (s, e) => { watch.Dispose(); link.Stop(); };
+        }
+    }
+
     // The phone page: the panel's sections and buttons, in one file with no outside requests
     static class Page
     {
@@ -4119,8 +5633,9 @@ textarea{width:100%;background:var(--paper2);color:var(--ink);border:1px solid v
 pre.log{background:var(--paper2);border:1px solid var(--line);border-radius:10px;padding:10px;font:12.5px/1.5 Consolas,monospace;white-space:pre-wrap;word-break:break-word;max-height:55vh;overflow:auto}
 .state{color:var(--muted);margin:0 0 10px}.state.ok{color:var(--accent)}.state.bad{color:var(--danger)}
 .empty{color:var(--muted);margin:30px 18px}
+.fit .box{max-height:100vh}.fit pre.log{max-height:320px}
 </style></head><body>
-<header style=""padding:12px 18px 6px""><img class=""mark"" src=""/mark.png?v=0.3.5"" alt=""""><h1>LaunchWick</h1><button class=""ghost"" id=""reload"" aria-label=""Refresh"" style=""border:0;padding:6px""><svg viewBox=""0 0 24 24"" fill=""none"" stroke=""#8592a0"" stroke-width=""2"" stroke-linecap=""round""><path d=""M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5""/></svg></button></header>
+<header style=""padding:12px 18px 6px""><img class=""mark"" src=""/mark.png?v=0.3.5"" alt=""""><h1>LaunchWick</h1><button class=""ghost"" id=""bubble"" aria-label=""Bubble over other apps"" style=""border:0;padding:6px;display:none""><svg viewBox=""0 0 24 24"" fill=""none"" stroke=""#8592a0"" stroke-width=""2"" stroke-linecap=""round""><path d=""M11 20a8 8 0 1 1 9-9""/><circle cx=""18"" cy=""18"" r=""3.5""/></svg></button><button class=""ghost"" id=""reload"" aria-label=""Refresh"" style=""border:0;padding:6px""><svg viewBox=""0 0 24 24"" fill=""none"" stroke=""#8592a0"" stroke-width=""2"" stroke-linecap=""round""><path d=""M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5""/></svg></button></header>
 <main id=""list""><p class=""empty"">Loading your projects...</p></main>
 <div class=""sheet"" id=""sheet""><div class=""box"" id=""box""></div></div>
 <script>
@@ -4130,6 +5645,7 @@ const warn=['Unveil','Discard','Take Offline'],go=['Publish','Deploy'];
 const P={ Discard:'<path d=""M9 7L4 12l5 5M4 12h11a5 5 0 0 1 0 10h-3""/>', 'Open link':'<path d=""M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5""/>',
  Commit:'<path d=""M12 17V5M7 10l5-5 5 5M5 20h14""/>', Publish:'<circle cx=""12"" cy=""12"" r=""9""/><path d=""M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18""/>',
  Deploy:'<circle cx=""12"" cy=""12"" r=""9""/><path d=""M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18""/>', Unveil:'<rect x=""5"" y=""11"" width=""14"" height=""9"" rx=""2""/><path d=""M8 11V7a4 4 0 0 1 7.5-2""/>',
+ Run:'<path d=""M8 5l11 7-11 7z""/>',
  Build:'<path d=""M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.4 2.4-2.6-.6-.6-2.6z""/>' };
 const ICON=v=>'<svg viewBox=""0 0 24 24"" fill=""none"" stroke=""currentColor"" stroke-width=""1.8"" stroke-linecap=""round"" stroke-linejoin=""round"">'+(P[v]||'<path d=""M5 4h14v16H5zM8 8h8M8 12h8M8 16h5""/>')+'</svg>';
 const CARET='<svg class=""c"" viewBox=""0 0 10 10"" fill=""none"" stroke=""currentColor"" stroke-width=""1.6""><path d=""M2 3.5l3 3 3-3""/></svg>';
@@ -4149,7 +5665,8 @@ function draw(d){
     h+='<h2>'+esc(g.kind)+'</h2>';
     for(const p of g.projects){
       const verbs={};
-      for(const a of p.actions)(verbs[a.verb]=verbs[a.verb]||[]).push(a);
+      // Only the app can show a site that runs on the PC
+      for(const a of p.actions)if(!runs(a)||window.LaunchWickApp&&LaunchWickApp.site)(verbs[a.verb]=verbs[a.verb]||[]).push(a);
       const order=Object.keys(verbs).sort((x,y)=>verbs[x][0].rank-verbs[y][0].rank||x.localeCompare(y));
       h+='<div class=""r""><div class=""n""><span class=""dot'+(p.dirty?'':' off')+'""></span>'+esc(p.name)+'</div><div class=""acts"">';
       for(const v of order){
@@ -4161,6 +5678,7 @@ function draw(d){
   }
   $('#list').innerHTML=h||'<p class=""empty"">No projects on the panel yet.</p>';
 }
+function runs(a){return a.kind==='run'||a.kind==='run-worker'}
 function busy(a){return a.changes&&(a.changes.files>0||a.changes.ahead>0)}
 function note(a){if(!a.changes)return'';const c=a.changes,t=[];if(c.files)t.push(c.files+(c.files==1?' file changed':' files changed'));if(c.ahead)t.push(c.ahead+' to push');return t.length?t.join(', '):'Nothing to commit'}
 function actionsOf(p,v){for(const g of DATA.groups)for(const x of g.projects)if(x.name===p)return x.actions.filter(a=>a.verb===v);return[]}
@@ -4178,6 +5696,7 @@ $('#list').addEventListener('click',e=>{
 });
 async function act(p,x){
   const a=x.id,v=x.verb,k=x.kind;
+  if(runs(x)){site(p,a);return}
   if(k==='link'){hide();window.open(x.url,'_blank');return}
   if(k==='commit'||k==='commit-all'){
     sheet('<h3>Commit '+esc(p)+'</h3><p class=""state"">Reading the changes...</p>');
@@ -4220,10 +5739,34 @@ async function act(p,x){
   if(!confirm(v+' '+p+'?'+(v==='Unveil'?'\n\nThe full site becomes public, search engines included.':'')))return;
   run(p,a,v+' '+p,{});
 }
+// The LaunchWick app sends this itself: a web view does not pass on what a request carries
+const waiting={};
+function appReply(id,ok,text){const w=waiting[id];delete waiting[id];if(w)w({ok,text:async()=>text,json:async()=>JSON.parse(text)})}
+function post(path,body){
+  if(!window.LaunchWickApp)return fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body});
+  return new Promise(done=>{const id=String(Date.now())+Math.random();waiting[id]=done;LaunchWickApp.post(id,path,body)});
+}
+// Starts the site on the PC and opens it here once it answers. Closing the sheet stops the waiting.
+async function site(p,a){
+  sheet('<h3>Run '+esc(p)+'</h3><p class=""state"" id=""st"">Starting on your PC...</p><pre class=""log"" id=""log""></pre>');
+  const st=$('#st'),log=$('#log');
+  while(st.isConnected&&$('#sheet').classList.contains('on')){
+    try{
+      const r=await post('/api/site',JSON.stringify({p,a}));
+      if(!r.ok)throw new Error(await r.text());
+      const d=await r.json();
+      log.textContent=d.log;log.scrollTop=log.scrollHeight;
+      if(!st.isConnected||!$('#sheet').classList.contains('on'))return;
+      if(d.ready){hide();LaunchWickApp.site(p,d.port,false);return}
+      if(d.failed){st.textContent='It stopped. The last lines say why.';st.className='state bad';return}
+    }catch(e){st.textContent=e.message;st.className='state bad';return}
+    await new Promise(f=>setTimeout(f,1000));
+  }
+}
 async function run(p,a,title,extra){
   sheet('<h3>'+esc(title)+'</h3><p class=""state"" id=""st"">Running on your PC...</p><pre class=""log"" id=""log""></pre><div class=""row""><button id=""cl"">Close</button></div>');
   $('#cl').onclick=()=>{hide();load()};
-  const r=await fetch('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({p,a},extra))});
+  const r=await post('/api/run',JSON.stringify(Object.assign({p,a},extra)));
   if(!r.ok){$('#st').className='state bad';$('#st').textContent=await r.text();return}
   const id=(await r.json()).job;
   const poll=async()=>{
@@ -4235,7 +5778,15 @@ async function run(p,a,title,extra){
   poll();
 }
 $('#reload').onclick=load;load();
+if(window.LaunchWickApp&&LaunchWickApp.bubble){$('#bubble').style.display='';$('#bubble').onclick=()=>LaunchWickApp.bubble()}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()});
+// Over another app the window is only as high as what it shows
+if(window.LaunchWickApp&&LaunchWickApp.floating&&LaunchWickApp.floating()){
+  document.body.classList.add('fit');
+  const fit=()=>LaunchWickApp.fit(Math.ceil(Math.max(document.body.offsetHeight,$('#sheet').classList.contains('on')?$('#box').scrollHeight+1:0)));
+  const size=new ResizeObserver(fit);size.observe(document.body);size.observe($('#box'));
+  new MutationObserver(fit).observe($('#sheet'),{attributes:true,childList:true,subtree:true,characterData:true});
+}
 </script></body></html>";
     }
 

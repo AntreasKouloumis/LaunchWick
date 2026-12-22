@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.8
+
+- Settings has a Phone app page: pair the LaunchWick Android app with one scan, with no domain or tunnel, and remove a phone at any time. The first pairing puts the relay on your own Cloudflare account.
+- Projects with an APK get an Install button: it puts the newest one on the Android device that is plugged in, over USB debugging.
+- Run on the phone app starts a website or web app on this PC, without a window, and opens it on the phone. It stops 10 minutes after the phone closes it. A site that already runs on this PC is opened as it is.
+- Every project keeps its own port when it runs, so two sites can run at once.
+- Paired phones get the result of every job a phone started, also after a lost connection.
+- Web apps get a Run button: the worker runs on this PC with `wrangler dev`, without its access code, and opens in the browser.
+- Take Offline is no longer a standard button for web apps. Add a `Take Offline.bat` to a project's `Controls` folder to keep it there.
+- Suggested commit messages say what changed: the new changelog lines, else the functions, versions, sections or words in the diff. With many files the biggest work comes first, such as a redesign or a new app, and small edits come last.
+- Folded, the tab is 200 px wide again, the same size and shape as a folded RibbonFeed.
+- Build buttons run without a console window and show a message only when the build fails.
+- Starting a downloaded or built copy that is already installed opens it instead of offering an update.
+- Every window shows the app icon in its top left corner.
+
 ## 0.3.7
 
 - Padding: drag the panel anywhere and it keeps that distance from the nearest corner, or type the X and Y in Settings.

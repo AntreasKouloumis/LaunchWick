@@ -24,10 +24,10 @@ Point LaunchWick at the folder that holds your projects. Every folder inside it 
 | Websites | a git repo with a Cloudflare `wrangler` config | Open link, Run, Commit, Discard, Publish, Access, Unveil |
 | Games | a Unity or Unreal project | Open in its engine, Commit, Discard |
 | Apps | an Android, iOS, Flutter or React Native project | Open in Android Studio, Run, Commit, Discard |
-| Web apps | a Cloudflare worker that is not a git repo | Open link, Run, Deploy, Take offline |
+| Web apps | a Cloudflare worker that is not a git repo | Open link, Run, Deploy |
 | Other | any other git repo | Commit, Discard, and Run when it has a dev script |
 
-A button only shows when the folder supports it. Run needs a `dev` script in `package.json`; Publish needs `develop` and `main` branches.
+A button only shows when the folder supports it. Run needs a `dev` script in `package.json` or, for a web app, a `wrangler` config; Publish needs `develop` and `main` branches.
 
 ## Buttons
 
@@ -38,24 +38,31 @@ A button only shows when the folder supports it. Run needs a `dev` script in `pa
 | Open | Opens a Unity project in the editor version it asks for, found where Unity Hub installs editors. If that version is missing, Unity Hub opens. Unreal projects open through Windows, which picks the right engine. |
 | Commit | Asks for a message, then commits everything and pushes, in a console you can watch. Leave the message empty to push only. |
 | Discard | Lists every uncommitted change, then puts the repo back to its last commit. New files are only deleted when you tick the box. |
-| Run | `npm install`, then `npm run dev`. |
+| Run | `npm install`, then `npm run dev`. A web app without a `dev` script runs with `wrangler dev` on this PC only, without its access code. |
 | Publish | Merges `develop` into `main` and pushes. `main` keeps its own `src/data/flags.ts`, so a locked site stays locked. |
 | Access | Sets who can see a site: visitors need a code, everyone gets in, or no one does. Saved as the worker's `UNLOCK_CODE` secret with wrangler, live at once. |
 | Unveil | Merges `develop` into `main` and sets `unveiled = true` in `src/data/flags.ts`, after you confirm. |
 | Deploy | `wrangler deploy`. |
-| Take offline | `wrangler delete`, after you confirm. |
 
 The dot before each name turns amber when a repo has uncommitted files or unpushed commits. Hover it for the counts.
 
 ## Your own buttons
 
-Put a bat in a `Controls` folder inside a project and it becomes a button. Its name decides the icon: `Run`, `Build`, `Commit`, `Publish`, `Deploy` or any other name. Where a bat does the same job as a built-in button, the built-in one shows. LaunchWick picks up new bats while it runs.
+Put a bat in a `Controls` folder inside a project and it becomes a button. Its name decides the icon: `Run`, `Build`, `Commit`, `Publish`, `Deploy`, `Take Offline` or any other name. Where a bat does the same job as a built-in button, the built-in one shows. LaunchWick picks up new bats while it runs.
 
 To keep `Controls` out of a repo without touching its `.gitignore`, add `Controls/` to `.git/info/exclude`.
 
 ## The website setup
 
 Publish, Access and Unveil follow one setup: work happens on `develop`, the live site deploys from `main`, the Cloudflare worker reads an `UNLOCK_CODE` secret to lock the site (`OPEN` lets everyone in, `CLOSED` keeps everyone out), and `src/data/flags.ts` holds `export const unveiled = false;` until launch.
+
+## Install on Android
+
+A project with an `.apk` gets an **Install** button. It puts the newest APK on the phone or headset that is plugged in. LaunchWick looks in the project folder, in `Builds`, and where Android Studio, Flutter and React Native put theirs. It needs adb, which comes with Android Studio, and USB debugging turned on in the device's developer options.
+
+## Phone app
+
+[LaunchWick Mobile](https://github.com/AntreasKouloumis/LaunchWickMobile) is an Android app with the same projects and buttons. In **Settings > Phone app**, click **Pair a phone** and scan the code. The first time, LaunchWick puts a small relay on your own Cloudflare account: log in when the browser asks. The free plan is enough, and it needs [Node.js](https://nodejs.org). **Run** in the app starts a website or web app on this PC and opens it on the phone. Messages are encrypted between the phone and this PC. The relay is `assets/relay.js`; to run your own, change its address on the same page.
 
 ## Phone remote
 
