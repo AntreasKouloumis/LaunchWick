@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.10
+
+- Dropdowns mark only the chosen item. Pointing at another item no longer moves the mark to it.
+
 ## 0.3.9
 
 - Buttons for your own bats no longer repeat the project name: `Portfolio Admin.bat` in Portfolio says Open Portfolio Admin.
