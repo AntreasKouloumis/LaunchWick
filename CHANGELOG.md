@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.7
+
+- Padding: drag the panel anywhere and it keeps that distance from the nearest corner, or type the X and Y in Settings.
+- Settings, Commit, Discard, Access and every message look like Windows 11: pages, cards, switches, rounded fields and a title in line with the content.
+- The mouse wheel over a dropdown in Settings scrolls the list instead of changing the choice.
+
 ## 0.3.6
 
 - Folded, the panel shows only unfold and close, in a 200 px tab, the same width as a folded RibbonFeed.

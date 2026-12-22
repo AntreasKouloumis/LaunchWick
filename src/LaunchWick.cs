@@ -129,32 +129,32 @@ namespace LaunchWick
             using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) Scale = g.DpiX / 96f;
 
             // Windows 11 icon font, with the Windows 10 one as fallback
-            string iconFamily = "Segoe MDL2 Assets";
+            string iconFamily = "Segoe MDL2 Assets", textFamily = "Segoe UI", boldFamily = "Segoe UI Semibold";
             using (InstalledFontCollection fonts = new InstalledFontCollection())
+            {
                 if (fonts.Families.Any(f => f.Name == "Segoe Fluent Icons")) iconFamily = "Segoe Fluent Icons";
+                // Windows 11 text face, the one its own dialogs and Settings use, with Segoe UI as fallback
+                if (fonts.Families.Any(f => f.Name == "Segoe UI Variable Text"))
+                {
+                    textFamily = "Segoe UI Variable Text";
+                    boldFamily = "Segoe UI Variable Text Semibold";
+                    if (!fonts.Families.Any(f => f.Name == boldFamily)) boldFamily = "Segoe UI Variable Text";
+                }
+            }
 
-            Body = new Font("Segoe UI", 9f);
-            Bold = new Font("Segoe UI Semibold", 9f);
-            Small = new Font("Segoe UI Semibold", 8f);
+            Body = new Font(textFamily, 9.5f);
+            Bold = new Font(boldFamily, 9.5f);
+            Small = new Font(boldFamily, 8.5f);
             Icon = new Font(iconFamily, 9f);
             IconSmall = new Font(iconFamily, 7f);
             IconMark = new Font(iconFamily, 11f);
-            Dot = new Font("Segoe UI", 8f);
+            Dot = new Font(textFamily, 8f);
         }
 
         public static int S(int px) { return (int)Math.Round(px * Scale); }
 
-        // The height of a one-line text box, which dropdowns and text buttons match
-        static int inputHeight;
-        public static int InputHeight
-        {
-            get
-            {
-                if (inputHeight == 0)
-                    using (TextBox t = new TextBox { Font = Body, BorderStyle = BorderStyle.FixedSingle }) inputHeight = Math.Max(t.PreferredHeight, new ComboBox { Font = Body }.PreferredHeight);
-                return inputHeight;
-            }
-        }
+        // One height for text boxes, dropdowns and text buttons, the same as Windows 11's
+        public static int InputHeight { get { return S(32); } }
         public static Padding P(int l, int t, int r, int b) { return new Padding(S(l), S(t), S(r), S(b)); }
     }
 
@@ -249,21 +249,19 @@ namespace LaunchWick
 
         public static Button TextButton(string text, bool primary)
         {
-            Button b = new Button();
+            SoftButton b = new SoftButton { Primary = primary };
             b.Text = text;
             b.Font = Look.Body;
-            b.ForeColor = primary ? Look.Paper : Look.Ink;
-            b.BackColor = primary ? Look.Accent : Look.Paper2;
+            b.ForeColor = primary ? Draw.On(Look.Accent) : Look.Ink;
             b.FlatStyle = FlatStyle.Flat;
-            b.FlatAppearance.BorderColor = primary ? Look.Accent : Look.Line;
-            b.FlatAppearance.MouseOverBackColor = primary ? ControlPaint.Light(Look.Accent, 0.2f) : Look.Line;
+            b.FlatAppearance.BorderColor = Look.Line;
             b.AutoSize = true;
             b.AutoSizeMode = AutoSizeMode.GrowAndShrink;
             // As tall as the text boxes and dropdowns next to it
-            b.MinimumSize = new Size(0, Look.InputHeight);
+            b.MinimumSize = new Size(Look.S(84), Look.InputHeight);
             b.MaximumSize = new Size(0, Look.InputHeight);
             b.Padding = Look.P(12, 0, 12, 0);
-            b.Margin = Look.P(0, 0, 6, 0);
+            b.Margin = Look.P(8, 0, 0, 0);
             b.Cursor = Cursors.Hand;
             return b;
         }
@@ -301,19 +299,556 @@ namespace LaunchWick
             return m;
         }
 
-        public static void Style(ComboBox c, int width)
+        public static Picker Pick(int width)
         {
-            c.DropDownStyle = ComboBoxStyle.DropDownList;
-            c.FlatStyle = FlatStyle.Flat;
-            c.BackColor = Look.Paper2;
-            c.ForeColor = Look.Ink;
-            c.Width = Look.S(width);
-            c.IntegralHeight = false;
+            return new Picker { Width = Look.S(width) };
         }
 
         public static void Say(IWin32Window owner, string text)
         {
-            MessageBox.Show(owner, text, Program.Name);
+            using (MessageDialog d = new MessageDialog(text, null, false)) d.ShowDialog(owner);
+        }
+
+        // Asks before something happens; the button says what it does
+        public static bool Ask(IWin32Window owner, string text, string yes, bool danger)
+        {
+            using (MessageDialog d = new MessageDialog(text, yes, danger)) return d.ShowDialog(owner) == DialogResult.OK;
+        }
+    }
+
+    // ---------- modern controls ----------
+    // The dialogs' controls, painted like Windows 11's own in the theme colours. WinForms draws its own ones square.
+
+    static class Draw
+    {
+        public static Color Mix(Color a, Color b, float t)
+        {
+            return Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
+        }
+
+        // Black or white, whichever reads on this colour
+        public static Color On(Color c) { return c.R * 0.299 + c.G * 0.587 + c.B * 0.114 > 140 ? Color.FromArgb(16, 18, 22) : Color.White; }
+
+        public static bool DarkTheme { get { return Look.Paper.GetBrightness() < 0.5f; } }
+
+        // Fields stand out from what they lie on: raised on the window, sunken in a card
+        public static Color FieldOn(Control parent) { return parent != null && parent.BackColor == Look.Paper2 ? Look.Paper : Look.Paper2; }
+
+        public static System.Drawing.Drawing2D.GraphicsPath Round(RectangleF r, float radius)
+        {
+            float d = Math.Max(1f, Math.Min(radius * 2, Math.Min(r.Width, r.Height)));
+            System.Drawing.Drawing2D.GraphicsPath p = new System.Drawing.Drawing2D.GraphicsPath();
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+
+        public static void Box(Graphics g, Rectangle r, int radius, Color fill, Color line)
+        {
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (System.Drawing.Drawing2D.GraphicsPath p = Round(new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1), Look.S(radius)))
+            {
+                using (SolidBrush b = new SolidBrush(fill)) g.FillPath(b, p);
+                using (Pen pen = new Pen(line)) g.DrawPath(pen, p);
+            }
+        }
+
+        public static void Label(Graphics g, string text, Font font, Rectangle r, Color color, TextFormatFlags extra)
+        {
+            TextRenderer.DrawText(g, text, font, r, color, TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | extra);
+        }
+
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr hWnd, string app, string ids);
+        [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hWnd, int attribute, ref int value, int size);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
+
+        // Slim scroll bars in the theme's shade
+        public static void Scrollbars(Control c)
+        {
+            c.HandleCreated += delegate { ScrollbarsOf(c.Handle); };
+            if (c.IsHandleCreated) ScrollbarsOf(c.Handle);
+        }
+
+        public static void ScrollbarsOf(IntPtr handle)
+        {
+            try { SetWindowTheme(handle, DarkTheme ? "DarkMode_Explorer" : "Explorer", null); } catch { }
+        }
+
+        static void Attribute(IntPtr handle, int attribute, int value)
+        {
+            try { DwmSetWindowAttribute(handle, attribute, ref value, 4); } catch { }
+        }
+
+        static int Ref(Color c) { return c.R | c.G << 8 | c.B << 16; }
+
+        // Round corners and a border in the theme colour, on Windows 11; a dropdown's list gets smaller corners
+        public static void Frame(IntPtr handle, bool window)
+        {
+            Attribute(handle, 33, window ? 2 : 3);
+            Attribute(handle, 34, Ref(Look.Line));
+        }
+
+        public static void Placeholder(TextBox box, string text)
+        {
+            box.HandleCreated += delegate { SendMessage(box.Handle, 0x1501, (IntPtr)1, text); };
+        }
+    }
+
+    class SoftButton : Button
+    {
+        bool hover, down;
+        public bool Primary;
+
+        public SoftButton() { SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true); }
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Color under = Parent != null ? Parent.BackColor : Look.Paper;
+            e.Graphics.Clear(under);
+            Color fill = Primary ? Look.Accent : Draw.Mix(under, Look.Ink, 0.08f);
+            if (!Enabled) fill = Draw.Mix(under, Look.Ink, 0.04f);
+            else if (down) fill = Draw.Mix(fill, under, 0.25f);
+            else if (hover) fill = Draw.Mix(fill, Look.Ink, Primary ? 0.18f : 0.07f);
+            Color line = !Enabled ? fill : Primary ? fill : FlatAppearance.BorderColor;
+            Draw.Box(e.Graphics, ClientRectangle, 5, fill, line);
+            if (Focused && ShowFocusCues) Draw.Box(e.Graphics, Rectangle.Inflate(ClientRectangle, -2, -2), 4, fill, Primary ? Draw.On(fill) : Look.Ink);
+            Draw.Label(e.Graphics, Text, Font, ClientRectangle, Enabled ? ForeColor : Draw.Mix(under, Look.Ink, 0.4f), TextFormatFlags.HorizontalCenter);
+        }
+    }
+
+    // A check box, or with Switch the on and off slider of Windows Settings
+    class Tick : CheckBox
+    {
+        bool hover;
+        public bool Switch;
+
+        public Tick()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            AutoSize = true;
+            Font = Look.Body;
+            ForeColor = Look.Ink;
+            Cursor = Cursors.Hand;
+        }
+
+        int MarkWidth { get { return Look.S(Switch ? 40 : 18); } }
+        int MarkHeight { get { return Look.S(Switch ? 20 : 18); } }
+
+        public override Size GetPreferredSize(Size proposed)
+        {
+            Size t = string.IsNullOrEmpty(Text) ? Size.Empty : TextRenderer.MeasureText(Text, Font);
+            return new Size(MarkWidth + 2 + (t.Width > 0 ? t.Width + Look.S(8) : 0), Math.Max(MarkHeight + 2, t.Height + Look.S(4)));
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Color under = Parent != null ? Parent.BackColor : Look.Paper;
+            e.Graphics.Clear(under);
+            Rectangle r = new Rectangle(1, (Height - MarkHeight) / 2, MarkWidth, MarkHeight);
+            Mark(e.Graphics, r, Checked, Switch, hover, under);
+            if (Focused && ShowFocusCues) using (Pen p = new Pen(Look.Ink)) e.Graphics.DrawRectangle(p, 0, 0, Width - 1, Height - 1);
+            Draw.Label(e.Graphics, Text, Font, new Rectangle(r.Right + Look.S(8), 0, Width - r.Right - Look.S(8), Height), ForeColor, TextFormatFlags.NoPadding);
+        }
+
+        public static void Mark(Graphics g, Rectangle r, bool on, bool slider, bool hover, Color under)
+        {
+            Color fill = on ? Look.Accent : Draw.Mix(under, Look.Ink, hover ? 0.12f : 0.05f);
+            Color line = on ? Look.Accent : Draw.Mix(under, Look.Ink, 0.5f);
+            Draw.Box(g, r, slider ? 10 : 4, fill, line);
+            if (slider)
+            {
+                int d = Look.S(hover ? 14 : 12), inset = (r.Height - d) / 2;
+                using (SolidBrush b = new SolidBrush(on ? Draw.On(Look.Accent) : Draw.Mix(under, Look.Ink, 0.7f)))
+                    g.FillEllipse(b, on ? r.Right - d - inset : r.X + inset, r.Y + inset, d, d);
+            }
+            else if (on) Draw.Label(g, "\uE73E", Look.Icon, r, Draw.On(Look.Accent), TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
+        }
+    }
+
+    // A dropdown with a rounded face and a rounded list
+    class Picker : ComboBox
+    {
+        bool hover;
+
+        public Picker()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            DropDownStyle = ComboBoxStyle.DropDownList;
+            DrawMode = DrawMode.OwnerDrawFixed;
+            Font = Look.Body;
+            ItemHeight = Look.S(26);
+            MaxDropDownItems = 12;
+            ForeColor = Look.Ink;
+            BackColor = Look.Paper2;
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnDropDownClosed(EventArgs e) { Invalidate(); base.OnDropDownClosed(e); }
+        protected override void OnSelectedIndexChanged(EventArgs e) { Invalidate(); base.OnSelectedIndexChanged(e); }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+
+        // The wheel scrolls the page; it used to change whatever dropdown was under the pointer
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            if (DroppedDown) { base.OnMouseWheel(e); return; }
+            HandledMouseEventArgs h = e as HandledMouseEventArgs;
+            if (h != null) h.Handled = true;
+            for (Control c = Parent; c != null; c = c.Parent)
+            {
+                ScrollableControl s = c as ScrollableControl;
+                if (s == null || !s.AutoScroll) continue;
+                s.AutoScrollPosition = new Point(0, -s.AutoScrollPosition.Y - e.Delta / 2);
+                return;
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Color under = Parent != null ? Parent.BackColor : Look.Paper;
+            e.Graphics.Clear(under);
+            Color fill = Draw.Mix(Draw.FieldOn(Parent), Look.Ink, hover ? 0.06f : 0f);
+            Draw.Box(e.Graphics, ClientRectangle, 5, fill, Focused && ShowFocusCues ? Look.Accent : Look.Line);
+            string text = SelectedIndex >= 0 ? GetItemText(Items[SelectedIndex]) : "";
+            Draw.Label(e.Graphics, text, Font, new Rectangle(Look.S(8), 0, Width - Look.S(32), Height), Look.Ink, TextFormatFlags.EndEllipsis);
+            Draw.Label(e.Graphics, "\uE70D", Look.IconSmall, new Rectangle(Width - Look.S(26), 0, Look.S(20), Height), Look.Muted, TextFormatFlags.HorizontalCenter);
+        }
+
+        protected override void OnDrawItem(DrawItemEventArgs e)
+        {
+            if (e.Index < 0) return;
+            SoftList.Row(e, GetItemText(Items[e.Index]), Font, Look.Paper2, e.Index == SelectedIndex);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            // The list is a window of its own, which says hello each time it is painted
+            if (m.Msg == 0x134 && m.LParam != list) { list = m.LParam; Draw.Frame(list, false); Draw.ScrollbarsOf(list); }
+            base.WndProc(ref m);
+        }
+        IntPtr list;
+    }
+
+    // A list with rounded highlights
+    class SoftList : ListBox
+    {
+        public SoftList()
+        {
+            DrawMode = DrawMode.OwnerDrawFixed;
+            BorderStyle = BorderStyle.None;
+            IntegralHeight = false;
+            Font = Look.Body;
+            ForeColor = Look.Ink;
+            ItemHeight = Look.S(28);
+            Draw.Scrollbars(this);
+        }
+
+        public static void Row(DrawItemEventArgs e, string text, Font font, Color back, bool current)
+        {
+            Rectangle r = Under(e, back, (e.State & DrawItemState.Selected) != 0, current);
+            Draw.Label(e.Graphics, text, font, new Rectangle(r.X + Look.S(10), r.Y, r.Width - Look.S(14), r.Height), Look.Ink, TextFormatFlags.EndEllipsis);
+        }
+
+        // The highlight behind a row, with the accent pill on the current one
+        public static Rectangle Under(DrawItemEventArgs e, Color back, bool lit, bool current)
+        {
+            using (SolidBrush b = new SolidBrush(back)) e.Graphics.FillRectangle(b, e.Bounds);
+            Rectangle r = Rectangle.Inflate(e.Bounds, -Look.S(3), -Look.S(1));
+            Color fill = Draw.Mix(back, Look.Ink, 0.10f);
+            if (lit) Draw.Box(e.Graphics, r, 4, fill, fill);
+            if (current) Draw.Box(e.Graphics, new Rectangle(r.X, r.Y + r.Height / 4, Look.S(3), r.Height - r.Height / 4 * 2), 2, Look.Accent, Look.Accent);
+            return r;
+        }
+
+        protected override void OnDrawItem(DrawItemEventArgs e)
+        {
+            if (e.Index < 0 || e.Index >= Items.Count) return;
+            bool on = (e.State & DrawItemState.Selected) != 0;
+            Row(e, GetItemText(Items[e.Index]), Font, BackColor, on);
+        }
+    }
+
+    // The rounded frame around a text box or list, with an accent line under it while you type
+    class Frame : Panel
+    {
+        readonly Control inner;
+        readonly bool line;
+        bool focus;
+
+        // One line: the text box sits centred. Otherwise the content fills the frame.
+        public Frame(Control inner, int width, int height, bool line)
+        {
+            this.inner = inner;
+            this.line = line;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Margin = Padding.Empty;
+            TextBox t = inner as TextBox;
+            if (t != null) { t.BorderStyle = BorderStyle.None; t.Font = Look.Body; t.ForeColor = Look.Ink; }
+            Size = new Size(width, height);
+            Controls.Add(inner);
+            inner.Enter += delegate { focus = true; Invalidate(); };
+            inner.Leave += delegate { focus = false; Invalidate(); };
+            Cursor = line ? Cursors.IBeam : Cursors.Default;
+            Arrange();
+        }
+
+        // Follows content that grows, such as the commit message
+        public void Grow()
+        {
+            inner.SizeChanged += delegate { Height = inner.Height + Look.S(10); };
+            Height = inner.Height + Look.S(10);
+        }
+
+        protected virtual int Reserved { get { return 0; } }
+
+        protected override void OnMouseDown(MouseEventArgs e) { inner.Focus(); base.OnMouseDown(e); }
+        protected override void OnResize(EventArgs e) { base.OnResize(e); Arrange(); }
+        protected override void OnParentChanged(EventArgs e)
+        {
+            base.OnParentChanged(e);
+            inner.BackColor = Draw.FieldOn(Parent);
+        }
+
+        void Arrange()
+        {
+            if (inner == null) return;
+            if (inner is TextBox && !((TextBox)inner).Multiline)
+                inner.SetBounds(Look.S(9), (Height - inner.PreferredSize.Height) / 2, Width - Look.S(16) - Reserved, inner.PreferredSize.Height);
+            else if (line) inner.SetBounds(Look.S(7), Look.S(5), Width - Look.S(14), inner.Height);
+            else inner.SetBounds(Look.S(3), Look.S(5), Width - Look.S(6), Height - Look.S(10));
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.Clear(Parent != null ? Parent.BackColor : Look.Paper);
+            Draw.Box(e.Graphics, ClientRectangle, 5, Draw.FieldOn(Parent), Look.Line);
+            if (!line) return;
+            using (SolidBrush b = new SolidBrush(focus ? Look.Accent : Draw.Mix(Look.Line, Look.Ink, 0.25f)))
+                e.Graphics.FillRectangle(b, Look.S(3), Height - (focus ? Look.S(2) : 1), Width - Look.S(6), focus ? Look.S(2) : 1);
+        }
+    }
+
+    // A number with small arrows, which the arrow keys move too
+    class Stepper : Frame
+    {
+        readonly TextBox box;
+        readonly int min, max;
+
+        public Stepper(int min, int max, int value) : this(new TextBox(), min, max, value) { }
+        Stepper(TextBox t, int min, int max, int value) : base(t, Look.S(84), Look.InputHeight, true)
+        {
+            box = t;
+            this.min = min;
+            this.max = max;
+            Value = value;
+            box.KeyPress += (s, e) => { if (!char.IsDigit(e.KeyChar) && !char.IsControl(e.KeyChar)) e.Handled = true; };
+            box.KeyDown += (s, e) =>
+            {
+                if (e.KeyCode != Keys.Up && e.KeyCode != Keys.Down) return;
+                Value += e.KeyCode == Keys.Up ? 1 : -1;
+                e.Handled = true;
+            };
+            box.Leave += delegate { Value = Value; };
+        }
+
+        public int Value
+        {
+            get { int v; return int.TryParse(box.Text, out v) ? Math.Max(min, Math.Min(max, v)) : min; }
+            set { box.Text = Math.Max(min, Math.Min(max, value)).ToString(); }
+        }
+
+        protected override int Reserved { get { return Look.S(22); } }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            Cursor = e.X > Width - Look.S(26) ? Cursors.Hand : Cursors.IBeam;
+            base.OnMouseMove(e);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (e.X > Width - Look.S(26)) Value += e.Y < Height / 2 ? 1 : -1;
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            Draw.Label(e.Graphics, "\uE70E", Look.IconSmall, new Rectangle(Width - Look.S(26), Look.S(3), Look.S(20), Height / 2 - Look.S(3)), Look.Muted, TextFormatFlags.HorizontalCenter);
+            Draw.Label(e.Graphics, "\uE70D", Look.IconSmall, new Rectangle(Width - Look.S(26), Height / 2, Look.S(20), Height / 2 - Look.S(3)), Look.Muted, TextFormatFlags.HorizontalCenter);
+        }
+    }
+
+    // A rounded card of settings: a label on the left of each row, its control on the right
+    class Card : Panel
+    {
+        class Line { public Control Left, Right; public bool Shown = true, Rule; public int Y; }
+        readonly List<Line> lines = new List<Line>();
+
+        public Card(int width)
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            BackColor = Look.Paper2;
+            Margin = Look.P(0, 0, 0, 14);
+            Width = Look.S(width);
+        }
+
+        public int Inside { get { return Width - Look.S(32); } }
+
+        public void Row(string label, Control control)
+        {
+            Label l = UI.Text(label, Look.Body, Look.Ink);
+            control.AccessibleName = label;
+            Add(l, control, true);
+        }
+
+        // A control across the whole card; without a rule it belongs to the row above it
+        public void Wide(Control control, bool rule) { Add(control, null, rule); }
+
+        void Add(Control left, Control right, bool rule)
+        {
+            lines.Add(new Line { Left = left, Right = right, Rule = rule && lines.Count > 0 });
+            Controls.Add(left);
+            if (right != null) Controls.Add(right);
+            Arrange();
+        }
+
+        public void Show(Control control, bool shown)
+        {
+            foreach (Line l in lines) if (l.Left == control || l.Right == control) l.Shown = shown;
+            control.Visible = shown;
+            Arrange();
+        }
+
+        void Arrange()
+        {
+            int y = Look.S(4), edge = Look.S(16);
+            foreach (Line l in lines)
+            {
+                if (!l.Shown) continue;
+                Size a = Fit(l.Left), b = l.Right == null ? Size.Empty : Fit(l.Right);
+                int gap = Look.S(8), h = l.Right == null ? a.Height : Math.Max(Look.S(32), Math.Max(a.Height, b.Height));
+                l.Y = y;
+                if (l.Rule || l == lines[0]) y += gap;
+                l.Left.Location = new Point(edge, y + (l.Right == null ? 0 : (h - a.Height) / 2));
+                if (l.Right != null) l.Right.Location = new Point(Width - edge - b.Width, y + (h - b.Height) / 2);
+                y += h + gap;
+            }
+            Height = y + Look.S(4);
+        }
+
+        static Size Fit(Control c) { return c.AutoSize ? c.GetPreferredSize(Size.Empty) : c.Size; }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.Clear(Parent != null ? Parent.BackColor : Look.Paper);
+            Draw.Box(e.Graphics, ClientRectangle, 8, Look.Paper2, Look.Line);
+            using (Pen p = new Pen(Look.Line))
+                foreach (Line l in lines) if (l.Rule && l.Shown) e.Graphics.DrawLine(p, Look.S(16), l.Y, Width - Look.S(16), l.Y);
+        }
+    }
+
+    // One page name on the left of a settings window; as radio buttons, the arrow keys move between them
+    class NavItem : RadioButton
+    {
+        readonly string glyph;
+        bool hover;
+
+        public NavItem(string glyph, string text)
+        {
+            this.glyph = glyph;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            Text = text;
+            Font = Look.Body;
+            Size = new Size(Look.S(152), Look.S(36));
+            Margin = Look.P(0, 0, 0, 4);
+            Cursor = Cursors.Hand;
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.Clear(Look.Paper);
+            Color fill = Draw.Mix(Look.Paper, Look.Ink, Checked ? 0.10f : 0.05f);
+            if (Checked || hover) Draw.Box(e.Graphics, ClientRectangle, 5, fill, Focused && ShowFocusCues ? Look.Ink : fill);
+            if (Checked) Draw.Box(e.Graphics, new Rectangle(0, Height / 2 - Look.S(8), Look.S(3), Look.S(16)), 2, Look.Accent, Look.Accent);
+            Draw.Label(e.Graphics, glyph, Look.IconMark, new Rectangle(Look.S(10), 0, Look.S(24), Height), Checked ? Look.Accent : Look.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
+            Draw.Label(e.Graphics, Text, Font, new Rectangle(Look.S(42), 0, Width - Look.S(44), Height), Look.Ink, TextFormatFlags.NoPadding);
+        }
+    }
+
+    // Settings pages with their names on the left, like Windows Settings. The window fits the largest page.
+    class Pages : TableLayoutPanel
+    {
+        readonly FlowLayoutPanel nav = UI.Strip(FlowDirection.TopDown);
+        readonly Panel host = new Panel { Margin = Padding.Empty };
+        readonly List<FlowLayoutPanel> pages = new List<FlowLayoutPanel>();
+
+        public Pages()
+        {
+            ColumnCount = 2;
+            AutoSize = true;
+            Margin = Padding.Empty;
+            nav.Margin = Look.P(0, 0, 20, 0);
+            Controls.Add(nav, 0, 0);
+            Controls.Add(host, 1, 0);
+        }
+
+        public FlowLayoutPanel Page(string glyph, string name)
+        {
+            FlowLayoutPanel page = UI.Strip(FlowDirection.TopDown);
+            NavItem item = new NavItem(glyph, name);
+            item.CheckedChanged += delegate { page.Visible = item.Checked; };
+            nav.Controls.Add(item);
+            pages.Add(page);
+            return page;
+        }
+
+        public void Ready()
+        {
+            foreach (FlowLayoutPanel p in pages)
+            {
+                Size s = p.GetPreferredSize(Size.Empty);
+                host.Size = new Size(Math.Max(host.Width == 200 && host.Controls.Count == 0 ? 0 : host.Width, s.Width), Math.Max(host.Controls.Count == 0 ? 0 : host.Height, s.Height));
+                p.Visible = false;
+                host.Controls.Add(p);
+            }
+            ((NavItem)nav.Controls[0]).Checked = true;
+        }
+    }
+
+    // What Windows' message box says, in the look of the other dialogs
+    class MessageDialog : Dialog
+    {
+        public MessageDialog(string text, string yes, bool danger) : base(Program.Name)
+        {
+            Label l = UI.Text(text, Look.Body, Look.Ink);
+            l.MaximumSize = new Size(Look.S(380), 0);
+            l.MinimumSize = new Size(Look.S(260), 0);
+            Body.Controls.Add(l);
+            Button ok = UI.TextButton(yes ?? "OK", !danger);
+            if (danger) { ok.ForeColor = Look.Danger; ok.FlatAppearance.BorderColor = Look.Danger; }
+            ok.DialogResult = DialogResult.OK;
+            if (yes == null) { Body.Controls.Add(Buttons(ok)); AcceptButton = ok; CancelButton = ok; return; }
+            Button cancel = UI.TextButton("Cancel", false);
+            cancel.DialogResult = DialogResult.Cancel;
+            Body.Controls.Add(Buttons(ok, cancel));
+            CancelButton = cancel;
+            // Enter must not confirm something that cannot be taken back
+            if (danger) ActiveControl = cancel; else AcceptButton = ok;
         }
     }
 
@@ -321,7 +856,7 @@ namespace LaunchWick
 
     static class Brand
     {
-        public const string Version = "0.3.6";
+        public const string Version = "0.3.7";
         public const string Author = "Antreas Kouloumis";
         public const string Site = "https://www.antreaskouloumis.com";
 
@@ -582,7 +1117,7 @@ namespace LaunchWick
             Emblem flame = new Emblem(true, 40);
             flame.Margin = Look.P(0, 0, 12, 0);
             FlowLayoutPanel words = UI.Strip(FlowDirection.TopDown);
-            Label name = UI.Text("LaunchWick " + Brand.Version, new Font("Segoe UI Semibold", 13f), Look.Ink);
+            Label name = UI.Text("LaunchWick " + Brand.Version, new Font(Look.Bold.FontFamily, 13f), Look.Ink);
             Label line = UI.Text("One panel that ships every project", Look.Body, Look.Muted);
             words.Controls.AddRange(new Control[] { name, line });
             top.Controls.AddRange(new Control[] { flame, words });
@@ -590,17 +1125,17 @@ namespace LaunchWick
 
             Body.Controls.Add(Heading("Projects folder", false));
             FlowLayoutPanel row = UI.Strip(FlowDirection.LeftToRight);
-            folder = new TextBox { Text = suggestedRoot, Width = Look.S(300), BorderStyle = BorderStyle.FixedSingle, BackColor = Look.Paper2, ForeColor = Look.Ink, Margin = Look.P(0, 2, 6, 0) };
+            folder = new TextBox { Text = suggestedRoot };
             Button browse = UI.TextButton("Change", false);
             browse.Click += (s, e) =>
             {
                 using (FolderBrowserDialog f = new FolderBrowserDialog { SelectedPath = folder.Text, Description = "The folder that holds your project folders" })
                     if (f.ShowDialog(this) == DialogResult.OK) folder.Text = f.SelectedPath;
             };
-            row.Controls.AddRange(new Control[] { folder, browse });
+            row.Controls.AddRange(new Control[] { new Frame(folder, Look.S(320), Look.InputHeight, true), browse });
             Body.Controls.Add(row);
 
-            startup = new CheckBox { Text = "Start with Windows", AutoSize = true, ForeColor = Look.Ink, Checked = true, Margin = Look.P(0, 12, 0, 0) };
+            startup = new Tick { Text = "Start with Windows", Checked = true, Margin = Look.P(0, 12, 0, 0) };
             Body.Controls.Add(startup);
             Label where = UI.Text("Installs for you only, into " + Installer.Dir + ". No admin rights needed.", Look.Body, Look.Muted);
             where.Margin = Look.P(0, 12, 0, 0);
@@ -627,6 +1162,8 @@ namespace LaunchWick
         public string Theme = "Default";
         public List<string> Categories = Kinds.Order(null);
         public string Corner = "BottomLeft";
+        // Gap in pixels from the nearest screen edge, across and up or down
+        public int PadX = 16, PadY = 16;
         public int? Left, Bottom;
         public bool Collapsed;
         public List<string> Projects;
@@ -659,6 +1196,8 @@ namespace LaunchWick
                 object v;
                 if (d.TryGetValue("theme", out v) && v is string) s.Theme = ((string)v == "Cockpit" || string.Equals((string)v, "LaunchWick", StringComparison.OrdinalIgnoreCase)) ? "Default" : (string)v;
                 if (d.TryGetValue("corner", out v) && v is string) s.Corner = (string)v;
+                if (d.TryGetValue("padX", out v) && v != null) s.PadX = Math.Max(0, Convert.ToInt32(v));
+                if (d.TryGetValue("padY", out v) && v != null) s.PadY = Math.Max(0, Convert.ToInt32(v));
                 if (d.TryGetValue("left", out v) && v != null) s.Left = Convert.ToInt32(v);
                 if (d.TryGetValue("bottom", out v) && v != null) s.Bottom = Convert.ToInt32(v);
                 if (d.TryGetValue("collapsed", out v) && v is bool) s.Collapsed = (bool)v;
@@ -695,6 +1234,8 @@ namespace LaunchWick
                 d["theme"] = Theme;
                 d["categories"] = Categories;
                 d["corner"] = Corner;
+                d["padX"] = PadX;
+                d["padY"] = PadY;
                 d["left"] = Left;
                 d["bottom"] = Bottom;
                 d["collapsed"] = Collapsed;
@@ -1225,11 +1766,13 @@ namespace LaunchWick
     class Dialog : Form
     {
         public FlowLayoutPanel Body;
+        readonly Label heading;
+        readonly Button shut;
 
         public Dialog(string title)
         {
             Text = title;
-            FormBorderStyle = FormBorderStyle.FixedToolWindow;
+            FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
             TopMost = true;
             ShowInTaskbar = false;
@@ -1238,15 +1781,50 @@ namespace LaunchWick
             Font = Look.Body;
             AutoSize = true;
             AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            Padding = Look.P(0, 0, 20, 20);
             // A dialog gets its own tooltips. Sharing the panel's ties them to this window,
             // and every tooltip on the panel stopped working once the dialog closed.
             ToolTip outer = UI.Tips;
             UI.Tips = new ToolTip { ShowAlways = true, InitialDelay = 300, ReshowDelay = 100 };
             FormClosed += (s, e) => { ToolTip mine = UI.Tips; UI.Tips = outer; if (mine != outer) mine.Dispose(); };
             Body = UI.Strip(FlowDirection.TopDown);
-            Body.Location = new Point(Look.S(20), Look.S(16));
+            Body.Location = new Point(Look.S(24), Look.S(56));
             Controls.Add(Body);
+
+            // Its own title bar, in line with the content: Windows puts the title 6 pixels from the edge
+            heading = UI.Text(title, Look.Bold, Look.Ink);
+            heading.UseMnemonic = false;
+            heading.Location = new Point(Look.S(21), Look.S(20));
+            shut = UI.IconButton(Glyph.Close, "Close");
+            shut.FlatAppearance.MouseOverBackColor = Color.FromArgb(196, 43, 28);
+            shut.Size = new Size(Look.S(32), Look.S(32));
+            shut.Click += (s, e) => { DialogResult = DialogResult.Cancel; Close(); };
+            Controls.Add(heading);
+            Controls.Add(shut);
+            MouseEventHandler drag = (s, e) => { if (e.Button == MouseButtons.Left) Native.Drag(this); };
+            MouseDown += drag;
+            heading.MouseDown += drag;
+        }
+
+        // As large as the content and the title need, with the same space on every side
+        public override Size GetPreferredSize(Size proposed)
+        {
+            if (shut == null) return base.GetPreferredSize(proposed); // still being built
+            Size b = Body.GetPreferredSize(Size.Empty);
+            int width = Math.Max(b.Width, heading.PreferredWidth + Look.S(48));
+            return new Size(width + Look.S(48), Body.Top + b.Height + Look.S(24));
+        }
+
+        protected override void OnLayout(LayoutEventArgs e)
+        {
+            base.OnLayout(e);
+            if (shut != null) shut.Location = new Point(ClientSize.Width - shut.Width - Look.S(12), Look.S(12));
+        }
+
+        // Windows 11 rounds the window and adds its shadow; Windows 10 keeps square corners
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            Draw.Frame(Handle, true);
         }
 
         protected Label Heading(string text, bool first)
@@ -1259,7 +1837,8 @@ namespace LaunchWick
         protected FlowLayoutPanel Buttons(params Button[] buttons)
         {
             FlowLayoutPanel row = UI.Strip(FlowDirection.LeftToRight);
-            row.Margin = Look.P(0, 18, 0, 0);
+            row.Margin = Look.P(0, 20, 0, 0);
+            row.Anchor = AnchorStyles.Right;
             row.Controls.AddRange(buttons);
             return row;
         }
@@ -1466,12 +2045,12 @@ namespace LaunchWick
 
         static MessageField Plain(string text, Action enter)
         {
-            TextBox box = new TextBox { Text = text, Width = Look.S(420), Multiline = true, WordWrap = true, BorderStyle = BorderStyle.FixedSingle, BackColor = Look.Paper2, ForeColor = Look.Ink };
+            TextBox box = new TextBox { Text = text, Width = Look.S(466), Multiline = true, WordWrap = true, BorderStyle = BorderStyle.None, Font = Look.Body, ForeColor = Look.Ink };
             box.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; enter(); } };
             EventHandler grow = (s, e) => box.Height = Fit(box.Text, box.Font, box.Width - Look.S(8));
             box.TextChanged += grow;
             grow(null, null);
-            MessageField f = new MessageField { Control = box };
+            MessageField f = new MessageField { Control = Framed(box) };
             f.Get = () => box.Text;
             f.Set = t => box.Text = t;
             f.Focus = () => { box.Focus(); box.SelectAll(); };
@@ -1488,36 +2067,47 @@ namespace LaunchWick
             box.Text = text;
             box.Language = System.Windows.Markup.XmlLanguage.GetLanguage("en-US");
             System.Windows.Controls.SpellCheck.SetIsEnabled(box, true);
-            box.FontFamily = new System.Windows.Media.FontFamily("Segoe UI");
-            box.FontSize = 12;
+            box.FontFamily = new System.Windows.Media.FontFamily(Look.Body.FontFamily.Name + ", Segoe UI");
+            box.FontSize = Look.Body.SizeInPoints * 96 / 72;
             box.Background = Brush(Look.Paper2);
             box.Foreground = Brush(Look.Ink);
             box.CaretBrush = Brush(Look.Ink);
             box.SelectionBrush = Brush(Look.Accent);
-            box.BorderBrush = Brush(Look.Line);
-            box.BorderThickness = new System.Windows.Thickness(1);
-            box.Padding = new System.Windows.Thickness(2, 2, 2, 2);
+            // The rounded frame around it draws the border
+            box.BorderThickness = new System.Windows.Thickness(0);
+            box.Padding = new System.Windows.Thickness(0, 2, 0, 0);
             box.TextWrapping = System.Windows.TextWrapping.Wrap;
             box.VerticalContentAlignment = System.Windows.VerticalAlignment.Top;
             box.KeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Enter) { e.Handled = true; enter(); } };
 
             System.Windows.Forms.Integration.ElementHost host = new System.Windows.Forms.Integration.ElementHost();
-            host.Size = new Size(Look.S(420), Math.Max(Look.InputHeight, Look.S(26)));
+            host.Size = new Size(Look.S(466), Look.S(22));
             host.BackColor = Look.Paper2;
             host.Child = box;
+            // WPF paints its window white until the first frame unless told the colour
+            box.Loaded += (s, e) =>
+            {
+                System.Windows.Interop.HwndSource source = System.Windows.PresentationSource.FromVisual(box) as System.Windows.Interop.HwndSource;
+                if (source != null && source.CompositionTarget != null) source.CompositionTarget.BackgroundColor = Brush(Look.Paper2).Color;
+            };
             // The box grows a line at a time, so a long suggestion is visible at once
-            Font measure = new Font("Segoe UI", 9f);
-            Action grow = () => host.Height = Math.Max(Look.InputHeight, Fit(box.Text, measure, host.Width - Look.S(12)));
+            Action grow = () => host.Height = Fit(box.Text, Look.Body, host.Width - Look.S(12));
             box.TextChanged += (s, e) => grow();
-            host.Disposed += (s, e) => measure.Dispose();
             grow();
 
-            MessageField f = new MessageField { Control = host };
+            MessageField f = new MessageField { Control = Framed(host) };
             f.Get = () => box.Text;
             f.Set = t => box.Text = t;
             f.Focus = () => { host.Focus(); box.Focus(); box.SelectAll(); };
             return f;
 #endif
+        }
+
+        static Control Framed(Control c)
+        {
+            Frame f = new Frame(c, Look.S(480), Look.InputHeight, true);
+            f.Grow();
+            return f;
         }
 
         // The height that shows the whole text wrapped at this width, up to six lines
@@ -1526,7 +2116,7 @@ namespace LaunchWick
             int line = TextRenderer.MeasureText("Ag", font).Height;
             Size size = TextRenderer.MeasureText(string.IsNullOrEmpty(text) ? "Ag" : text, font, new Size(Math.Max(10, width), int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
             int lines = Math.Max(1, Math.Min(6, (size.Height + line - 1) / line));
-            return lines * line + Look.S(8);
+            return lines * line + Look.S(6);
         }
 
 #if !NO_WPF
@@ -1535,6 +2125,51 @@ namespace LaunchWick
             return new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(c.R, c.G, c.B));
         }
 #endif
+    }
+
+    // The changed files: name first, its folder behind it, and what happened to it on the right
+    class FileList : SoftList
+    {
+        // Porcelain lines from git; a line starting with # is a repo's name
+        public static Frame Of(IEnumerable<string> porcelain, int most)
+        {
+            FileList list = new FileList { SelectionMode = SelectionMode.None, TabStop = false, ItemHeight = Look.S(26) };
+            foreach (string l in porcelain) list.Items.Add(l);
+            return new Frame(list, Look.S(480), Math.Min(Look.S(most), list.Items.Count * list.ItemHeight + Look.S(10)), false);
+        }
+
+        static string Kind(string l, out Color color)
+        {
+            color = Look.Accent;
+            if (l.StartsWith("??")) return "New";
+            string xy = l.Substring(0, Math.Min(2, l.Length));
+            if (xy.Contains("A")) return "New";
+            color = Look.Danger;
+            if (xy.Contains("D")) return "Deleted";
+            color = Look.Amber;
+            return xy.Contains("R") ? "Renamed" : "Changed";
+        }
+
+        protected override void OnDrawItem(DrawItemEventArgs e)
+        {
+            if (e.Index < 0 || e.Index >= Items.Count) return;
+            using (SolidBrush b = new SolidBrush(BackColor)) e.Graphics.FillRectangle(b, e.Bounds);
+            string l = (string)Items[e.Index];
+            Rectangle r = new Rectangle(e.Bounds.X + Look.S(8), e.Bounds.Y, e.Bounds.Width - Look.S(16), e.Bounds.Height);
+            if (l.StartsWith("#")) { Draw.Label(e.Graphics, l.Substring(1), Look.Bold, r, Look.Ink, TextFormatFlags.EndEllipsis); return; }
+
+            Color color;
+            string kind = Kind(l, out color);
+            int side = Look.S(64);
+            Draw.Label(e.Graphics, kind, Look.Small, r, color, TextFormatFlags.Right);
+            string path = l.Substring(Math.Min(3, l.Length)).Trim(new[] { '"' }), tail = path.TrimEnd(new[] { '/' });
+            int cut = tail.LastIndexOf('/');
+            string file = path.Substring(cut + 1), dir = cut > 0 ? path.Substring(0, cut) : "";
+            int width = Math.Min(r.Width - side, TextRenderer.MeasureText(file, Look.Body).Width);
+            Draw.Label(e.Graphics, file, Look.Body, new Rectangle(r.X, r.Y, width, r.Height), Look.Ink, TextFormatFlags.EndEllipsis);
+            if (r.Width - side - width > Look.S(30))
+                Draw.Label(e.Graphics, dir, Look.Small, new Rectangle(r.X + width, r.Y, r.Width - side - width, r.Height), Look.Muted, TextFormatFlags.EndEllipsis);
+        }
     }
 
     class CommitDialog : Dialog
@@ -1567,18 +2202,15 @@ namespace LaunchWick
                 // In a suite, each repo gets its own heading, file list and message
                 if (suite)
                 {
-                    Label h = UI.Text(Path.GetFileName(r) + (c.Ahead > 0 ? "   " + c.Ahead + " to push" : ""), Look.Body, Look.Ink);
+                    Label h = UI.Text(Path.GetFileName(r) + (c.Ahead > 0 ? "   " + c.Ahead + " to push" : ""), Look.Bold, Look.Ink);
                     h.Margin = Look.P(0, sections.Controls.Count == 0 ? 0 : 18, 0, 6);
                     sections.Controls.Add(h);
                 }
                 if (lines.Length > 0)
                 {
-                    TextBox list = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, WordWrap = false, BorderStyle = BorderStyle.FixedSingle, BackColor = Look.Paper2, ForeColor = Look.Ink, Width = Look.S(420), Height = Look.S(Math.Min(suite ? 110 : 200, 24 + lines.Length * 15)) };
-                    list.Text = string.Join("\r\n", lines.Select(l => Kind(l) + l.Substring(Math.Min(3, l.Length))));
-                    list.TabStop = false;
-                    list.Margin = Look.P(0, 0, 0, 8);
+                    Frame list = FileList.Of(lines, suite ? 140 : 270);
+                    list.Margin = Look.P(0, 0, 0, 10);
                     sections.Controls.Add(list);
-                    list.Select(0, 0);
 
                     sections.Controls.Add(Heading("Commit message", false));
                     sections.Controls[sections.Controls.Count - 1].Margin = Look.P(0, 2, 0, 6);
@@ -1600,6 +2232,7 @@ namespace LaunchWick
             if (sections.PreferredSize.Height > most)
             {
                 Panel scroll = new Panel { AutoScroll = true, Size = new Size(sections.PreferredSize.Width + SystemInformation.VerticalScrollBarWidth + Look.S(4), most), Margin = Padding.Empty };
+                Draw.Scrollbars(scroll);
                 sections.Location = Point.Empty;
                 scroll.Controls.Add(sections);
                 Body.Controls.Add(scroll);
@@ -1618,14 +2251,6 @@ namespace LaunchWick
             if (first != null) Shown += delegate { first.Focus(); };
         }
 
-        static string Kind(string porcelain)
-        {
-            if (porcelain.StartsWith("??")) return "new       ";
-            string xy = porcelain.Length >= 2 ? porcelain.Substring(0, 2) : porcelain;
-            if (xy.Contains("D")) return "deleted   ";
-            if (xy.Contains("R")) return "renamed   ";
-            return "changed   ";
-        }
     }
 
     class DiscardDialog : Dialog
@@ -1639,21 +2264,17 @@ namespace LaunchWick
             int added = dirty.Sum(kv => kv.Value.Count(l => l.StartsWith("??")));
             Body.Controls.Add(Heading("These uncommitted changes go back to the last commit. This cannot be undone.", true));
 
-            TextBox files = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.FixedSingle, BackColor = Look.Paper2, ForeColor = Look.Ink, Width = Look.S(420), Height = Look.S(150) };
             List<string> lines = new List<string>();
             foreach (KeyValuePair<string, string[]> kv in dirty)
             {
-                if (dirty.Count > 1) lines.Add(Path.GetFileName(kv.Key));
-                foreach (string l in kv.Value) lines.Add((dirty.Count > 1 ? "  " : "") + (l.StartsWith("??") ? "new      " : "changed  ") + l.Substring(Math.Min(3, l.Length)));
+                if (dirty.Count > 1) lines.Add("#" + Path.GetFileName(kv.Key));
+                lines.AddRange(kv.Value);
             }
-            files.Text = string.Join("\r\n", lines);
-            files.TabStop = false;
-            files.Select(0, 0);
-            Body.Controls.Add(files);
+            Body.Controls.Add(FileList.Of(lines, 270));
 
             if (added > 0)
             {
-                includeNew = new CheckBox { Text = "Also delete the " + added + (added == 1 ? " new file" : " new files") + " git does not track yet", AutoSize = true, ForeColor = Look.Ink, Margin = Look.P(0, 10, 0, 0) };
+                includeNew = new Tick { Text = "Also delete the " + added + (added == 1 ? " new file" : " new files") + " git does not track yet", Margin = Look.P(0, 10, 0, 0) };
                 Body.Controls.Add(includeNew);
             }
 
@@ -1671,6 +2292,35 @@ namespace LaunchWick
             cancel.DialogResult = DialogResult.Cancel;
             Body.Controls.Add(Buttons(discard, cancel));
             CancelButton = cancel;
+        }
+    }
+
+    class RoundRadio : RadioButton
+    {
+        public RoundRadio()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            AutoSize = true;
+            Font = Look.Body;
+            ForeColor = Look.Ink;
+            Cursor = Cursors.Hand;
+        }
+
+        public override Size GetPreferredSize(Size proposed)
+        {
+            Size t = TextRenderer.MeasureText(Text, Font);
+            return new Size(t.Width + Look.S(28), Math.Max(Look.S(24), t.Height));
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Color under = Parent != null ? Parent.BackColor : Look.Paper;
+            e.Graphics.Clear(under);
+            Rectangle r = new Rectangle(1, (Height - Look.S(18)) / 2, Look.S(18), Look.S(18));
+            Draw.Box(e.Graphics, r, 9, Checked ? Look.Accent : Draw.Mix(under, Look.Ink, 0.05f), Checked ? Look.Accent : Draw.Mix(under, Look.Ink, 0.5f));
+            if (Checked) using (SolidBrush b = new SolidBrush(Draw.On(Look.Accent))) e.Graphics.FillEllipse(b, Rectangle.Inflate(r, -Look.S(5), -Look.S(5)));
+            if (Focused && ShowFocusCues) using (Pen p = new Pen(Look.Ink)) e.Graphics.DrawRectangle(p, 0, 0, Width - 1, Height - 1);
+            Draw.Label(e.Graphics, Text, Font, new Rectangle(r.Right + Look.S(8), 0, Width - r.Right - Look.S(8), Height), ForeColor, TextFormatFlags.NoPadding);
         }
     }
 
@@ -1692,19 +2342,23 @@ namespace LaunchWick
             FlowLayoutPanel codeRow = UI.Strip(FlowDirection.LeftToRight);
             code = Radio("Visitors need this code:");
             codeBox = new TextBox();
-            codeBox.Width = Look.S(110);
-            codeBox.BorderStyle = BorderStyle.FixedSingle;
-            codeBox.BackColor = Look.Paper2;
-            codeBox.ForeColor = Look.Ink;
-            codeBox.Margin = Look.P(6, 1, 0, 0);
+            Frame codeFrame = new Frame(codeBox, Look.S(130), Look.InputHeight, true);
+            codeFrame.Margin = Look.P(8, 0, 0, 0);
             codeBox.TextChanged += (s, e) => { if (codeBox.Text.Length > 0) code.Checked = true; };
-            codeRow.Controls.AddRange(new Control[] { code, codeBox });
+            codeRow.Controls.AddRange(new Control[] { code, codeFrame });
             Body.Controls.Add(codeRow);
 
             open = Radio("Everyone, and the code page goes away");
             closed = Radio("No one, not even with a code");
             Body.Controls.Add(open);
             Body.Controls.Add(closed);
+            // The first choice lives in its own row, so the three are kept to one by hand
+            RadioButton[] all = { code, open, closed };
+            foreach (RadioButton r in all)
+            {
+                RadioButton self = r;
+                r.CheckedChanged += (s, e) => { if (self.Checked) foreach (RadioButton o in all) if (o != self) o.Checked = false; };
+            }
             code.Checked = true;
 
             Label note = UI.Text("Takes effect right away. Search engines stay out until you unveil.", Look.Body, Look.Muted);
@@ -1727,11 +2381,9 @@ namespace LaunchWick
 
         RadioButton Radio(string text)
         {
-            RadioButton r = new RadioButton();
+            RadioButton r = new RoundRadio();
             r.Text = text;
-            r.AutoSize = true;
-            r.ForeColor = Look.Ink;
-            r.Margin = Look.P(0, 3, 0, 3);
+            r.Margin = Look.P(0, 4, 0, 4);
             return r;
         }
     }
@@ -1892,7 +2544,7 @@ namespace LaunchWick
                 if (e.Button != MouseButtons.Left) return;
                 Point before = Location;
                 Native.Drag(this);
-                if (Location != before) state.Corner = "Free";
+                if (Location != before && state.Corner != "Free") MeasureCorner();
                 SaveState();
             };
             foreach (Control c in new Control[] { header, left, right, mark, title }) c.MouseDown += drag;
@@ -1934,14 +2586,25 @@ namespace LaunchWick
             ClientSize = new Size(width, size.Height + Look.S(pad[1] + pad[3]));
         }
 
-        // In a corner the panel snaps back after every change; dragged anywhere else it keeps its bottom edge
+        // Dropped somewhere, the panel belongs to the nearest corner and keeps that distance from it, across and up or down
+        void MeasureCorner()
+        {
+            Rectangle area = Screen.FromRectangle(Bounds).WorkingArea;
+            int left = Left - area.Left, right = area.Right - Right, top = Top - area.Top, bottom = area.Bottom - Bottom;
+            state.Corner = (top < bottom ? "Top" : "Bottom") + (left <= right ? "Left" : "Right");
+            state.PadX = (int)Math.Round(Math.Max(0, Math.Min(left, right)) / Look.Scale);
+            state.PadY = (int)Math.Round(Math.Max(0, Math.Min(top, bottom)) / Look.Scale);
+            SnapCorner();
+        }
+
+        // At a corner the panel keeps its padding after every change; Free, it keeps its bottom edge
         void SnapCorner()
         {
             if (state.Corner == "Free") return;
             Rectangle area = Screen.FromRectangle(Bounds).WorkingArea;
-            int m = Look.S(16);
-            Left = state.Corner.EndsWith("Left") ? area.Left + m : area.Right - Width - m;
-            Top = state.Corner.StartsWith("Top") ? area.Top + m : area.Bottom - Height - m;
+            int mx = Look.S(state.PadX), my = Look.S(state.PadY);
+            Left = state.Corner.EndsWith("Left") ? area.Left + mx : area.Right - Width - mx;
+            Top = state.Corner.StartsWith("Top") ? area.Top + my : area.Bottom - Height - my;
         }
 
         void KeepBottom(Action change)
@@ -1957,7 +2620,7 @@ namespace LaunchWick
         {
             Fit();
             Rectangle area = Screen.PrimaryScreen.WorkingArea;
-            int left = area.Left + Look.S(16), bottom = area.Bottom - Look.S(16);
+            int left = area.Left + Look.S(state.PadX), bottom = area.Bottom - Look.S(state.PadY);
             if (state.Left.HasValue && state.Bottom.HasValue)
             {
                 Point p = new Point(state.Left.Value, state.Bottom.Value - 4);
@@ -2431,11 +3094,11 @@ namespace LaunchWick
                         Scripts.Open("Publish " + project, Scripts.Publish(a.Repo));
                         break;
                     case "unveil":
-                        if (MessageBox.Show(this, "Unveil " + project + "? Everything on develop goes live on main, and the full site becomes public for everyone, search engines included.", Program.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+                        if (!UI.Ask(this, "Unveil " + project + "? Everything on develop goes live on main, and the full site becomes public for everyone, search engines included.", "Unveil", true)) return;
                         Scripts.Open("Unveil " + project, Scripts.Unveil(a.Repo));
                         break;
                     case "offline":
-                        if (MessageBox.Show(this, "Take " + project + " offline? This deletes its Cloudflare worker and its address. Deploy brings it back.", Program.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+                        if (!UI.Ask(this, "Take " + project + " offline? This deletes its Cloudflare worker and its address. Deploy brings it back.", "Take offline", true)) return;
                         Scripts.Open("Take " + project + " offline", "cd /d \"" + a.Repo + "\"\r\ncall npx wrangler@latest delete " + Projects.WorkerName(a.Repo));
                         break;
                 }
@@ -2486,7 +3149,7 @@ namespace LaunchWick
             Task.Factory.StartNew(() => Answers(url)).ContinueWith(t =>
             {
                 Cursor = Cursors.Default;
-                if (!t.Result && MessageBox.Show(this, project + " does not answer at " + url + ".\n\nIts worker is probably offline or not deployed yet: Deploy puts it online.\n\nOpen the address anyway?", Program.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+                if (!t.Result && !UI.Ask(this, project + " does not answer at " + url + ".\n\nIts worker is probably offline or not deployed yet: Deploy puts it online.\n\nOpen the address anyway?", "Open", false)) return;
                 Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
             }, TaskScheduler.FromCurrentSynchronizationContext());
         }
@@ -2607,65 +3270,29 @@ namespace LaunchWick
         {
             Dialog dlg = new Dialog(Program.Name + " settings");
             FlowLayoutPanel body = dlg.Body;
-            TableLayoutPanel columns = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Margin = Padding.Empty };
-            FlowLayoutPanel leftCol = UI.Strip(FlowDirection.TopDown);
-            FlowLayoutPanel rightCol = UI.Strip(FlowDirection.TopDown);
-            leftCol.Margin = Look.P(0, 0, 28, 0);
-            columns.Controls.Add(leftCol, 0, 0);
-            columns.Controls.Add(rightCol, 1, 0);
-            body.Controls.Add(columns);
+            Pages pages = new Pages();
+            body.Controls.Add(pages);
+            const int wide = 460;
 
-            Func<string, bool, Label> heading = (text, first) =>
-            {
-                Label h = UI.Text(text, Look.Small, Look.Muted);
-                h.Margin = Look.P(0, first ? 0 : 16, 0, 6);
-                return h;
-            };
-
-            // Left: theme, position, sections, Windows
-            leftCol.Controls.Add(heading("Theme", true));
-            ComboBox themeBox = new ComboBox();
-            UI.Style(themeBox, 240);
+            // General: theme, folder, Windows, and where the panel sits
+            FlowLayoutPanel general = pages.Page(Glyph.Settings, "General");
+            Card look = new Card(wide);
+            Picker themeBox = UI.Pick(210);
             foreach (string[] t in Look.Themes) themeBox.Items.Add(t[0]);
             themeBox.SelectedItem = Look.Themes.Any(t => t[0] == state.Theme) ? state.Theme : Look.Themes[0][0];
-            leftCol.Controls.Add(themeBox);
+            look.Row("Theme", themeBox);
+            Tick startup = new Tick { Switch = true, Checked = Startup.IsOn() };
+            look.Row("Start with Windows", startup);
 
-            leftCol.Controls.Add(heading("Position", false));
-            string[] cornerKeys = { "BottomLeft", "BottomRight", "TopLeft", "TopRight", "Free" };
-            string[] cornerNames = { "Bottom left corner", "Bottom right corner", "Top left corner", "Top right corner", "Free" };
-            ComboBox cornerBox = new ComboBox();
-            UI.Style(cornerBox, 240);
-            cornerBox.Items.AddRange(cornerNames);
-            cornerBox.SelectedIndex = Math.Max(0, Array.IndexOf(cornerKeys, state.Corner));
-            leftCol.Controls.Add(cornerBox);
-
-            leftCol.Controls.Add(heading("Sections, top to bottom", false));
-            // The sections are the project kinds LaunchWick knows; only their order is yours
-            List<Section> secs = state.Categories.Select(c => new Section { Old = c, Name = c }).ToList();
-            FlowLayoutPanel secRow = UI.Strip(FlowDirection.LeftToRight);
-            ListBox secList = new ListBox { Width = Look.S(196), Height = Look.S(96), BorderStyle = BorderStyle.None, BackColor = Look.Paper2, ForeColor = Look.Ink, Margin = Look.P(0, 0, 8, 0) };
-            FlowLayoutPanel secTools = UI.Strip(FlowDirection.TopDown);
-            Button secUp = UI.IconButton(Glyph.Up, "Move the section up");
-            Button secDown = UI.IconButton(Glyph.Down, "Move the section down");
-            foreach (Button b in new[] { secUp, secDown }) { b.Margin = Look.P(0, 0, 0, 4); b.BackColor = Look.Paper2; }
-            secTools.Controls.AddRange(new Control[] { secUp, secDown });
-            secRow.Controls.AddRange(new Control[] { secList, secTools });
-            leftCol.Controls.Add(secRow);
-
-            Label kindInfo = UI.Text("", Look.Body, Look.Muted);
-            kindInfo.AutoSize = false;
-            kindInfo.Size = new Size(Look.S(240), Look.S(36));
-            kindInfo.Margin = Look.P(0, 6, 0, 0);
-            leftCol.Controls.Add(kindInfo);
-
-            leftCol.Controls.Add(heading("Projects folder", false));
-            FlowLayoutPanel rootRow = UI.Strip(FlowDirection.LeftToRight);
             string newRoot = Projects.Root;
-            Label rootLabel = UI.Text(Projects.Root, Look.Body, Look.Ink);
+            FlowLayoutPanel rootRow = UI.Strip(FlowDirection.LeftToRight);
+            Label rootLabel = UI.Text(Projects.Root, Look.Body, Look.Muted);
             rootLabel.AutoSize = false;
             rootLabel.AutoEllipsis = true;
-            rootLabel.Size = new Size(Look.S(170), Look.S(22));
-            rootLabel.TextAlign = ContentAlignment.MiddleLeft;
+            // One line high, or a long path wraps and loses its middle
+            rootLabel.Size = new Size(Look.S(210), Look.S(20));
+            rootLabel.Margin = Look.P(0, 6, 0, 0);
+            rootLabel.TextAlign = ContentAlignment.MiddleRight;
             UI.Tips.SetToolTip(rootLabel, Projects.Root);
             Button rootChange = UI.TextButton("Change", false);
             rootChange.Click += (s, e) =>
@@ -2674,74 +3301,95 @@ namespace LaunchWick
                     if (f.ShowDialog(dlg) == DialogResult.OK) { newRoot = f.SelectedPath; rootLabel.Text = newRoot; UI.Tips.SetToolTip(rootLabel, newRoot); }
             };
             rootRow.Controls.AddRange(new Control[] { rootLabel, rootChange });
-            leftCol.Controls.Add(rootRow);
+            look.Row("Projects folder", rootRow);
+            general.Controls.Add(look);
 
-            leftCol.Controls.Add(heading("Windows", false));
-            CheckBox startup = new CheckBox { Text = "Start with Windows", AutoSize = true, ForeColor = Look.Ink, Checked = Startup.IsOn() };
-            leftCol.Controls.Add(startup);
+            Card place = new Card(wide);
+            string[] cornerKeys = { "BottomLeft", "BottomRight", "TopLeft", "TopRight", "Free" };
+            string[] cornerNames = { "Bottom left corner", "Bottom right corner", "Top left corner", "Top right corner", "Free" };
+            Picker cornerBox = UI.Pick(210);
+            cornerBox.Items.AddRange(cornerNames);
+            cornerBox.SelectedIndex = Math.Max(0, Array.IndexOf(cornerKeys, state.Corner));
+            place.Row("Position", cornerBox);
+            // The gap from the corner; dragging the panel sets it too
+            Stepper padX = new Stepper(0, 9999, state.PadX), padY = new Stepper(0, 9999, state.PadY);
+            place.Row("Padding X", padX);
+            place.Row("Padding Y", padY);
+            Action padsMatter = () => padX.Enabled = padY.Enabled = cornerKeys[Math.Max(0, cornerBox.SelectedIndex)] != "Free";
+            cornerBox.SelectedIndexChanged += (s, e) => padsMatter();
+            padsMatter();
+            general.Controls.Add(place);
+
+            // Projects: the order of the sections, and the section of each folder
+            FlowLayoutPanel projects = pages.Page("\uE8B7", "Projects");
+            List<Section> secs = state.Categories.Select(c => new Section { Old = c, Name = c }).ToList();
+            Card order = new Card(wide);
+            FlowLayoutPanel secRow = UI.Strip(FlowDirection.LeftToRight);
+            SoftList secList = new SoftList();
+            FlowLayoutPanel secTools = UI.Strip(FlowDirection.TopDown);
+            Button secUp = UI.IconButton(Glyph.Up, "Move the section up");
+            Button secDown = UI.IconButton(Glyph.Down, "Move the section down");
+            foreach (Button b in new[] { secUp, secDown }) { b.Margin = Look.P(8, 0, 0, 4); b.BackColor = b.FlatAppearance.BorderColor = Look.Paper2; }
+            secTools.Controls.AddRange(new Control[] { secUp, secDown });
+            secRow.Controls.AddRange(new Control[] { new Frame(secList, order.Inside - Look.S(42), secs.Count * secList.ItemHeight + Look.S(10), false), secTools });
+            order.Wide(secRow, false);
+            Label kindInfo = UI.Text("", Look.Body, Look.Muted);
+            kindInfo.AutoSize = false;
+            kindInfo.Size = new Size(order.Inside, Look.S(36));
+            order.Wide(kindInfo, false);
+            projects.Controls.Add(order);
+
+            Card table = new Card(wide - 20);
+            table.Margin = Padding.Empty;
+            Dictionary<string, ComboBox> choices = new Dictionary<string, ComboBox>();
+            foreach (string f in Projects.Folders())
+            {
+                Picker pick = UI.Pick(140);
+                string now = CategoryOf(f);
+                pick.Tag = now == null ? null : secs.FirstOrDefault(x => x.Old == now);
+                string guess = Kinds.Detect(Path.Combine(Projects.Root, f));
+                UI.Tips.SetToolTip(pick, guess == null ? "LaunchWick has no actions for this folder yet" : "Looks like: " + guess);
+                ComboBox self = pick;
+                pick.SelectionChangeCommitted += (s, e) => { self.Tag = self.SelectedIndex <= 0 ? null : secs[self.SelectedIndex - 1]; };
+                choices[f] = pick;
+                table.Row(f, pick);
+            }
+            Panel scroll = new Panel { AutoScroll = true, Margin = Padding.Empty, Size = new Size(Look.S(wide), Math.Min(table.Height, Look.S(250))) };
+            Draw.Scrollbars(scroll);
+            scroll.Controls.Add(table);
+            projects.Controls.Add(scroll);
 
             // The phone remote answers only through Cloudflare Access; both values come from its Zero Trust dashboard
-            leftCol.Controls.Add(heading("Phone remote", false));
-            CheckBox remote = new CheckBox { Text = "Serve the phone remote on localhost:" + Remote.Port, AutoSize = true, ForeColor = Look.Ink, Checked = state.Remote };
-            leftCol.Controls.Add(remote);
+            FlowLayoutPanel phone = pages.Page("\uE8EA", "Phone remote");
+            Card link = new Card(wide);
+            Tick remote = new Tick { Switch = true, Checked = state.Remote };
+            link.Row("Serve on localhost:" + Remote.Port, remote);
             Label remoteStatus = UI.Text(Remote.Status, Look.Small, Remote.Status.StartsWith("Listening") ? Look.Accent : Look.Muted);
-            remoteStatus.MaximumSize = new Size(Look.S(240), 0);
-            remoteStatus.Margin = Look.P(0, 4, 0, 0);
-            leftCol.Controls.Add(remoteStatus);
-            Label teamLabel = UI.Text("Team domain, like name.cloudflareaccess.com", Look.Small, Look.Muted);
-            teamLabel.Margin = Look.P(0, 8, 0, 4);
-            TextBox teamBox = new TextBox { Text = state.RemoteTeam, Width = Look.S(240), BorderStyle = BorderStyle.FixedSingle, BackColor = Look.Paper2, ForeColor = Look.Ink };
-            Label audLabel = UI.Text("Application Audience (AUD) tag", Look.Small, Look.Muted);
-            audLabel.Margin = Look.P(0, 8, 0, 4);
-            TextBox audBox = new TextBox { Text = state.RemoteAud, Width = Look.S(240), BorderStyle = BorderStyle.FixedSingle, BackColor = Look.Paper2, ForeColor = Look.Ink };
-            leftCol.Controls.AddRange(new Control[] { teamLabel, teamBox, audLabel, audBox });
-
-            // The address the phone opens, and a code to scan it with the camera
-            Label urlLabel = UI.Text("Phone address, like launchwick.yoursite.com", Look.Small, Look.Muted);
-            urlLabel.Margin = Look.P(0, 8, 0, 4);
-            TextBox urlBox = new TextBox { Text = state.RemoteUrl, Width = Look.S(240), BorderStyle = BorderStyle.FixedSingle, BackColor = Look.Paper2, ForeColor = Look.Ink };
-            PictureBox code = new PictureBox { SizeMode = PictureBoxSizeMode.CenterImage, Size = new Size(Look.S(132), Look.S(132)), Margin = Look.P(0, 10, 0, 0), BackColor = Color.White };
+            remoteStatus.MaximumSize = new Size(link.Inside, 0);
+            link.Wide(remoteStatus, false);
+            TextBox teamBox = new TextBox { Text = state.RemoteTeam }, audBox = new TextBox { Text = state.RemoteAud }, urlBox = new TextBox { Text = state.RemoteUrl };
+            Draw.Placeholder(teamBox, "name.cloudflareaccess.com");
+            Draw.Placeholder(audBox, "Application Audience tag");
+            Draw.Placeholder(urlBox, "launchwick.yoursite.com");
+            link.Row("Team domain", new Frame(teamBox, Look.S(290), Look.InputHeight, true));
+            link.Row("AUD tag", new Frame(audBox, Look.S(290), Look.InputHeight, true));
+            link.Row("Phone address", new Frame(urlBox, Look.S(290), Look.InputHeight, true));
+            // A code to open the address with the phone's camera
+            PictureBox code = new PictureBox { SizeMode = PictureBoxSizeMode.CenterImage, Size = new Size(Look.S(132), Look.S(132)), BackColor = Color.White };
+            link.Row("Scan to open", code);
+            Control codeLabel = link.Controls[link.Controls.Count - 2];
             Action showCode = () =>
             {
                 string url = PhoneUrl(urlBox.Text);
                 Image old = code.Image;
                 code.Image = url.Length == 0 ? null : Qr.Picture(url, Look.S(132), Color.Black, Color.White);
-                code.Visible = code.Image != null;
+                codeLabel.Visible = code.Image != null;
+                link.Show(code, code.Image != null);
                 UI.Tips.SetToolTip(code, url);
                 if (old != null) old.Dispose();
             };
             urlBox.TextChanged += (s, e) => showCode();
-            showCode();
-            leftCol.Controls.AddRange(new Control[] { urlLabel, urlBox, code });
-
-            // Right: every folder with a section dropdown
-            rightCol.Controls.Add(heading("Projects and their kind", true));
-            System.Windows.Forms.Panel scroll = new System.Windows.Forms.Panel { AutoScroll = true, Margin = Padding.Empty };
-            TableLayoutPanel table = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Margin = Padding.Empty, Location = Point.Empty };
-            Dictionary<string, ComboBox> choices = new Dictionary<string, ComboBox>();
-            List<string> folders = Projects.Folders().ToList();
-            for (int r = 0; r < folders.Count; r++)
-            {
-                string f = folders[r];
-                Label label = UI.Text(f, Look.Body, Look.Ink);
-                label.Margin = Look.P(0, 6, 16, 0);
-                ComboBox pick = new ComboBox();
-                UI.Style(pick, 120);
-                pick.Margin = Look.P(0, 2, 0, 2);
-                string now = CategoryOf(f);
-                pick.Tag = now == null ? null : secs.FirstOrDefault(x => x.Old == now);
-                string guess = Kinds.Detect(Path.Combine(Projects.Root, f));
-                UI.Tips.SetToolTip(label, guess == null ? "LaunchWick has no actions for this folder yet" : "Looks like: " + guess);
-                ComboBox self = pick;
-                pick.SelectionChangeCommitted += (s, e) => { self.Tag = self.SelectedIndex <= 0 ? null : secs[self.SelectedIndex - 1]; };
-                choices[f] = pick;
-                table.Controls.Add(label, 0, r);
-                table.Controls.Add(pick, 1, r);
-            }
-            scroll.Controls.Add(table);
-            table.PerformLayout();
-            scroll.Size = new Size(table.PreferredSize.Width + SystemInformation.VerticalScrollBarWidth, Math.Min(table.PreferredSize.Height, Look.S(380)));
-            rightCol.Controls.Add(scroll);
+            phone.Controls.Add(link);
 
             Action<int> refresh = select =>
             {
@@ -2771,13 +3419,16 @@ namespace LaunchWick
                 if (i >= 0 && i < secs.Count - 1) { Section x = secs[i]; secs.RemoveAt(i); secs.Insert(i + 1, x); refresh(i + 1); }
             };
             refresh(0);
+            pages.Ready();
+            // Only now, so the window keeps room for the code when an address is typed later
+            showCode();
 
             Button save = UI.TextButton("Save", true);
             save.DialogResult = DialogResult.OK;
             Button cancel = UI.TextButton("Cancel", false);
             cancel.DialogResult = DialogResult.Cancel;
             // Footer: who made it on the left, the buttons on the right
-            TableLayoutPanel footer = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Dock = DockStyle.Fill, Margin = Look.P(0, 22, 0, 0) };
+            TableLayoutPanel footer = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Dock = DockStyle.Fill, Margin = Look.P(0, 16, 0, 0) };
             footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             FlowLayoutPanel brand = UI.Strip(FlowDirection.LeftToRight);
@@ -2826,6 +3477,8 @@ namespace LaunchWick
             }
 
             state.Corner = cornerKeys[Math.Max(0, cornerBox.SelectedIndex)];
+            state.PadX = padX.Value;
+            state.PadY = padY.Value;
             bool rootChanged = !string.Equals(newRoot, Projects.Root, StringComparison.OrdinalIgnoreCase);
             if (rootChanged) state.Root = newRoot;
             if (startup.Checked != Startup.IsOn()) Startup.Set(startup.Checked);
