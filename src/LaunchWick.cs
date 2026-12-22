@@ -865,7 +865,7 @@ namespace LaunchWick
 
     static class Brand
     {
-        public const string Version = "0.3.8";
+        public const string Version = "0.3.9";
         public const string Author = "Antreas Kouloumis";
         public const string Site = "https://www.antreaskouloumis.com";
 
@@ -1362,6 +1362,12 @@ namespace LaunchWick
         {
             for (int i = 0; i < verbOrder.Length; i++) if (verb.StartsWith(verbOrder[i])) return i;
             return 100;
+        }
+
+        // "Deploy" becomes "Deploy Portfolio". A bat that already names its project keeps its own name.
+        public static string Named(string verb, string project)
+        {
+            return verb.IndexOf(project, StringComparison.OrdinalIgnoreCase) >= 0 ? verb : verb + " " + project;
         }
 
         public static List<ActionItem> Actions(string project, string kind)
@@ -3267,7 +3273,9 @@ namespace LaunchWick
                     string tip;
                     b = UI.IconButton(Glyph.For(verb), verb == "Open link" ? "Open " + items[0].Repo
                         : verb == "Open" ? "Open " + project + " in " + Projects.Engine(items[0].Repo)
-                        : verbTip.TryGetValue(verb, out tip) ? string.Format(tip, project) : verb + " " + project);
+                        : verbTip.TryGetValue(verb, out tip) ? string.Format(tip, project)
+                        // A bat named after its project, like "Portfolio Admin", is one of its tools
+                        : verb.StartsWith(project + " ", StringComparison.OrdinalIgnoreCase) ? "Open " + verb : Projects.Named(verb, project));
                     ActionItem only = items[0];
                     b.Click += (s, e) => Run(project, only);
                 }
@@ -3549,7 +3557,7 @@ namespace LaunchWick
             }
             catch (Exception e)
             {
-                UI.Say(this, a.Verb + " " + project + " did not start: " + e.Message);
+                UI.Say(this, Projects.Named(a.Verb, project) + " did not start: " + e.Message);
             }
         }
 
@@ -4373,7 +4381,7 @@ namespace LaunchWick
                 bool includeNew = d.ContainsKey("includeNew") && d["includeNew"] is bool && (bool)d["includeNew"];
                 string script = a.Builtin == "discard" || a.Builtin == "discard-all" ? DiscardScript(a, includeNew) : Script(project, a, messages, pushOnly);
                 if (script == null) { Send(s, 400, "text/plain", "This action only runs on the PC."); return; }
-                Json(s, new Dictionary<string, object> { { "job", Start(a.Verb + " " + project, script) } });
+                Json(s, new Dictionary<string, object> { { "job", Start(Projects.Named(a.Verb, project), script) } });
                 return;
             }
             Send(s, 404, "text/plain", "Not found.");

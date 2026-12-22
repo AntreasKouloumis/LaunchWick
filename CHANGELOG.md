@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.9
+
+- Buttons for your own bats no longer repeat the project name: `Portfolio Admin.bat` in Portfolio says Open Portfolio Admin.
+
 ## 0.3.8
 
 - Settings has a Phone app page: pair the LaunchWick Android app with one scan, with no domain or tunnel, and remove a phone at any time. The first pairing puts the relay on your own Cloudflare account.
