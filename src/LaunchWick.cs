@@ -872,7 +872,7 @@ namespace LaunchWick
 
     static class Brand
     {
-        public const string Version = "0.3.15";
+        public const string Version = "0.3.16";
         public const string Author = "Antreas Kouloumis";
         public const string Site = "https://www.antreaskouloumis.com";
 
@@ -2860,7 +2860,7 @@ namespace LaunchWick
         // Changes per repo, keyed by the repo's folder, for the dots in a suite's dropdowns
         Dictionary<string, Changes> repoChanges = new Dictionary<string, Changes>(StringComparer.OrdinalIgnoreCase);
         System.Windows.Forms.Timer dotTimer, watchTimer;
-        FileSystemWatcher watcher, repoWatcher;
+        FileSystemWatcher watcher, repoWatcher, apkWatcher;
         DateTime lastDots = DateTime.MinValue;
         int headings;
 
@@ -2942,6 +2942,12 @@ namespace LaunchWick
                 repoWatcher = new FileSystemWatcher(Projects.Root, ".git") { IncludeSubdirectories = true, NotifyFilter = NotifyFilters.DirectoryName | NotifyFilters.FileName, EnableRaisingEvents = true };
                 repoWatcher.Created += changed;
                 repoWatcher.Deleted += changed;
+
+                // An app that was just built gets its Install button
+                apkWatcher = new FileSystemWatcher(Projects.Root, "*.apk") { IncludeSubdirectories = true, NotifyFilter = NotifyFilters.FileName, EnableRaisingEvents = true };
+                apkWatcher.Created += changed;
+                apkWatcher.Deleted += changed;
+                apkWatcher.Renamed += (s, e) => changed(s, e);
             }
             catch { }
 
@@ -4740,7 +4746,7 @@ namespace LaunchWick
         static readonly string[] places = { "", "Builds", "Build", "app/build/outputs/apk/release", "app/build/outputs/apk/debug",
             "android/app/build/outputs/apk/release", "android/app/build/outputs/apk/debug", "build/app/outputs/flutter-apk" };
 
-        // The newest APK of the project itself, and of each project one level inside it
+        // The newest APK of the project itself, and of each project one level inside it. A debug build counts only where there is no other.
         public static List<string> Newest(string folder)
         {
             List<string> found = new List<string>();
@@ -4749,8 +4755,10 @@ namespace LaunchWick
                 foreach (string dir in new[] { folder }.Concat(Directory.GetDirectories(folder).OrderBy(d => d)))
                 {
                     if (dir != folder && places.Contains(Path.GetFileName(dir))) continue;
+                    // The Android part of a project that already has its app
+                    if (dir != folder && found.Count > 0 && Path.GetFileName(dir).Equals("android", StringComparison.OrdinalIgnoreCase)) continue;
                     FileInfo apk = places.Select(p => Path.Combine(dir, p)).Where(Directory.Exists)
-                        .SelectMany(d => new DirectoryInfo(d).GetFiles("*.apk")).OrderByDescending(f => f.LastWriteTime).FirstOrDefault();
+                        .SelectMany(d => new DirectoryInfo(d).GetFiles("*.apk")).OrderBy(f => f.Name.EndsWith("-debug.apk", StringComparison.OrdinalIgnoreCase)).ThenByDescending(f => f.LastWriteTime).FirstOrDefault();
                     if (apk != null) found.Add(apk.FullName);
                 }
             }

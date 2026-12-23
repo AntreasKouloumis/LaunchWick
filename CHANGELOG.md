@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.16
+
+- **Install** appears as soon as an app is built. Before, it waited until a bat changed or LaunchWick restarted.
+- A leftover debug build no longer shows as a second app in the Install menu.
+
 ## 0.3.15
 
 - Projects with two or more `Build` bats get **All builds** in the Build menu, on the panel and the phone. It runs them one after another, and a failed one does not stop the rest.
