@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.13
+
+- The phone page has settings: the bubble, its number, notifications, the seven themes of the panel, and Unpair. In a browser it has the themes.
+
 ## 0.3.12
 
 - The phone app's bubble gets the number of projects with an amber dot, and a new number as soon as it changes.

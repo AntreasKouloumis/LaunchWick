@@ -872,7 +872,7 @@ namespace LaunchWick
 
     static class Brand
     {
-        public const string Version = "0.3.12";
+        public const string Version = "0.3.13";
         public const string Author = "Antreas Kouloumis";
         public const string Site = "https://www.antreaskouloumis.com";
 
@@ -4356,7 +4356,7 @@ namespace LaunchWick
         {
             string bare = path.Split('?')[0];
             Dictionary<string, string> q = Query(path);
-            if (method == "GET" && (bare == "/" || bare == "/index.html")) { Send(s, 200, "text/html; charset=utf-8", Page.Html); return; }
+            if (method == "GET" && (bare == "/" || bare == "/index.html")) { Send(s, 200, "text/html; charset=utf-8", Page.Themed); return; }
             if (method == "GET" && bare == "/icon.png") { Send(s, 200, "image/png", Page.Icon()); return; }
             if (method == "GET" && bare == "/mark.png") { Send(s, 200, "image/png", Page.Mark()); return; }
             if (method == "GET" && bare == "/manifest.json") { Send(s, 200, "application/manifest+json", Page.Manifest); return; }
@@ -5661,16 +5661,19 @@ namespace LaunchWick
             }
         }
 
-        public const string Html = @"<!DOCTYPE html><html lang=""en""><head><meta charset=""utf-8"">
+        // The page with the panel's other themes; its own colors are the Default
+        public static readonly string Themed = Html.Replace("[/*themes*/]", new JavaScriptSerializer().Serialize(Look.Themes.Skip(1).ToArray()));
+
+        const string Html = @"<!DOCTYPE html><html lang=""en""><head><meta charset=""utf-8"">
 <meta name=""viewport"" content=""width=device-width,initial-scale=1,viewport-fit=cover"">
 <meta name=""theme-color"" content=""#0e1319""><meta name=""apple-mobile-web-app-capable"" content=""yes"">
 <link rel=""manifest"" href=""/manifest.json""><link rel=""apple-touch-icon"" href=""/icon.png?v=0.3.5""><link rel=""icon"" type=""image/png"" href=""/mark.png?v=0.3.5""><title>LaunchWick</title>
 <style>
-:root{--paper:#0e1319;--paper2:#161d25;--line:#26303b;--ink:#e4eaf0;--muted:#8592a0;--accent:#53d2c7;--amber:#f0b44c;--danger:#e8735e}
+:root{--paper:#0e1319;--paper2:#161d25;--line:#26303b;--ink:#e4eaf0;--muted:#8592a0;--accent:#53d2c7;--amber:#f0b44c;--danger:#e8735e;--on:#08201d}
 *{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.4 'Segoe UI',system-ui,sans-serif;padding:env(safe-area-inset-top) 0 calc(env(safe-area-inset-bottom) + 24px)}
 header{display:flex;align-items:center;gap:10px;padding:18px 18px 6px}header h1{font-size:20px;margin:0;flex:1}
 header svg{width:22px;height:22px}
-header .mark{width:24px;height:24px}button{font:inherit;color:inherit;cursor:pointer}
+header .ghost{border:0;padding:6px;color:var(--muted)}header .mark{width:24px;height:24px}button{font:inherit;color:inherit;cursor:pointer}
 .ghost{background:none;border:1px solid var(--line);border-radius:10px;padding:8px 12px}
 main{margin:4px 10px 0;background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:6px 10px 10px}
 h2{font-size:12px;font-weight:500;color:var(--muted);margin:10px 4px 2px}
@@ -5692,13 +5695,20 @@ textarea{width:100%;background:var(--paper2);color:var(--ink);border:1px solid v
 .row{display:flex;gap:10px;margin-top:6px}.row button{flex:1;border-radius:12px;padding:13px;border:1px solid var(--line);background:var(--paper2)}
 .row .danger{color:var(--danger);border-color:var(--danger)}.row button:disabled{opacity:.4}
 .tick{display:flex;align-items:center;gap:10px;color:var(--ink);font-size:15px;margin:12px 0 4px}.tick input{width:20px;height:20px;accent-color:var(--danger)}
-.row .primary{background:var(--accent);border-color:var(--accent);color:#08201d;font-weight:600}
+.row .primary{background:var(--accent);border-color:var(--accent);color:var(--on);font-weight:600}
 pre.log{background:var(--paper2);border:1px solid var(--line);border-radius:10px;padding:10px;font:12.5px/1.5 Consolas,monospace;white-space:pre-wrap;word-break:break-word;max-height:55vh;overflow:auto}
 .state{color:var(--muted);margin:0 0 10px}.state.ok{color:var(--accent)}.state.bad{color:var(--danger)}
 .empty{color:var(--muted);margin:30px 18px}
+.card{background:var(--paper2);border:1px solid var(--line);border-radius:12px;padding:0 14px;margin-bottom:10px}
+.card>*{display:flex;align-items:center;gap:12px;min-height:52px;margin:0;font-size:16px;color:var(--ink)}.card>*+*{border-top:1px solid var(--line)}
+.card span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}.card .off{opacity:.45}
+.card input{appearance:none;flex:none;width:44px;height:26px;margin:0;border-radius:13px;background:var(--line);position:relative;transition:background .15s}
+.card input:before{content:'';position:absolute;left:3px;top:3px;width:20px;height:20px;border-radius:50%;background:var(--ink);transition:transform .15s}
+.card input:checked{background:var(--accent)}.card input:checked:before{transform:translateX(18px);background:var(--on)}
+.card select,.card button{font:inherit;font-size:15px;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:7px 10px;max-width:60%}.card button{color:var(--danger)}.card :focus-visible{outline:2px solid var(--accent)}
 .fit .box{max-height:100vh}.fit pre.log{max-height:320px}
 </style></head><body>
-<header style=""padding:12px 18px 6px""><img class=""mark"" src=""/mark.png?v=0.3.5"" alt=""""><h1>LaunchWick</h1><button class=""ghost"" id=""bubble"" aria-label=""Bubble over other apps"" style=""border:0;padding:6px;display:none""><svg viewBox=""0 0 24 24"" fill=""none"" stroke=""#8592a0"" stroke-width=""2"" stroke-linecap=""round""><path d=""M11 20a8 8 0 1 1 9-9""/><circle cx=""18"" cy=""18"" r=""3.5""/></svg></button><button class=""ghost"" id=""reload"" aria-label=""Refresh"" style=""border:0;padding:6px""><svg viewBox=""0 0 24 24"" fill=""none"" stroke=""#8592a0"" stroke-width=""2"" stroke-linecap=""round""><path d=""M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5""/></svg></button></header>
+<header style=""padding:12px 18px 6px""><img class=""mark"" src=""/mark.png?v=0.3.5"" alt=""""><h1>LaunchWick</h1><button class=""ghost"" id=""bubble"" aria-label=""Bubble over other apps"" style=""display:none""><svg viewBox=""0 0 24 24"" fill=""none"" stroke=""currentColor"" stroke-width=""2"" stroke-linecap=""round""><path d=""M11 20a8 8 0 1 1 9-9""/><circle cx=""18"" cy=""18"" r=""3.5""/></svg></button><button class=""ghost"" id=""reload"" aria-label=""Refresh""><svg viewBox=""0 0 24 24"" fill=""none"" stroke=""currentColor"" stroke-width=""2"" stroke-linecap=""round""><path d=""M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5""/></svg></button><button class=""ghost"" id=""gear"" aria-label=""Settings""><svg viewBox=""0 0 24 24"" fill=""none"" stroke=""currentColor"" stroke-width=""2"" stroke-linecap=""round""><path stroke-linejoin=""round"" d=""M19.13 10.03L21.86 10.31L21.86 13.69L19.13 13.97L18.44 15.65L20.17 17.77L17.77 20.17L15.65 18.44L13.97 19.13L13.69 21.86L10.31 21.86L10.03 19.13L8.35 18.44L6.23 20.17L3.83 17.77L5.56 15.65L4.87 13.97L2.14 13.69L2.14 10.31L4.87 10.03L5.56 8.35L3.83 6.23L6.23 3.83L8.35 5.56L10.03 4.87L10.31 2.14L13.69 2.14L13.97 4.87L15.65 5.56L17.77 3.83L20.17 6.23L18.44 8.35Z""/><circle cx=""12"" cy=""12"" r=""3.2""/></svg></button></header>
 <main id=""list""><p class=""empty"">Loading your projects...</p></main>
 <div class=""sheet"" id=""sheet""><div class=""box"" id=""box""></div></div>
 <script>
@@ -5713,6 +5723,42 @@ const P={ Discard:'<path d=""M9 7L4 12l5 5M4 12h11a5 5 0 0 1 0 10h-3""/>', 'Open
 const ICON=v=>'<svg viewBox=""0 0 24 24"" fill=""none"" stroke=""currentColor"" stroke-width=""1.8"" stroke-linecap=""round"" stroke-linejoin=""round"">'+(P[v]||'<path d=""M5 4h14v16H5zM8 8h8M8 12h8M8 16h5""/>')+'</svg>';
 const CARET='<svg class=""c"" viewBox=""0 0 10 10"" fill=""none"" stroke=""currentColor"" stroke-width=""1.6""><path d=""M2 3.5l3 3 3-3""/></svg>';
 let DATA=null;
+// ---------- settings: the app keeps its own, a browser only has the theme ----------
+const THEMES=[/*themes*/],VARS=['paper','paper2','line','ink','muted','accent','danger','amber'];
+const kept=()=>window.LaunchWickApp&&LaunchWickApp.settings?JSON.parse(LaunchWickApp.settings()):null;
+const bright=c=>{const n=parseInt(c.slice(1),16);return((n>>16)*299+(n>>8&255)*587+(n&255)*114)/255000};
+function themeName(){const k=kept();try{return(k?k.theme:localStorage.getItem('lw-theme'))||'Default'}catch(e){return'Default'}}
+function paint(){
+  const t=THEMES.find(x=>x[0]===themeName()),css=document.documentElement.style;
+  VARS.forEach((v,i)=>t?css.setProperty('--'+v,t[i+1]):css.removeProperty('--'+v));
+  if(t)css.setProperty('--on',bright(t[6])>.5?'#0b0e14':'#ffffff');else css.removeProperty('--on');
+  css.colorScheme=t&&bright(t[1])>.5?'light':'dark';
+  $('meta[name=theme-color]').content=t?t[1]:'#0e1319';
+}
+function theme(name){
+  const t=THEMES.find(x=>x[0]===name);
+  if(kept()){const c={};if(t){c.name=name;VARS.forEach((v,i)=>c[v]=t[i+1]);c.light=bright(t[1])>.5}LaunchWickApp.setTheme(t?JSON.stringify(c):'')}
+  else try{localStorage.setItem('lw-theme',name)}catch(e){}
+  paint();
+}
+function settings(){
+  const k=kept(),row=(id,label,on,able)=>'<label'+(able?'':' class=""off""')+'><span>'+label+'</span><input type=""checkbox"" id=""'+id+'""'+(on?' checked':'')+(able?'':' disabled')+'></label>';
+  let h='<h3>Settings</h3>';
+  // The bubble keeps the connection open, so the number and the notifications need it
+  if(k)h+='<div class=""card"">'+row('sBubble','Bubble over other apps',k.bubble,true)+row('sNumber','Number of projects with changes',k.number&&k.bubble,k.bubble)+row('sNotices','Notification when a job ends',k.notices&&k.bubble,k.bubble)+'</div>';
+  h+='<div class=""card""><label><span>Theme</span><select id=""sTheme"">'+['Default'].concat(THEMES.map(t=>t[0])).map(n=>'<option'+(n===themeName()?' selected':'')+'>'+esc(n)+'</option>').join('')+'</select></label></div>';
+  if(k)h+='<div class=""card""><div><span>'+esc(k.pc||'This PC')+'</span><button id=""sUnpair"">Unpair</button></div></div>';
+  sheet(h);
+  $('#sTheme').onchange=e=>theme(e.target.value);
+  if(!k)return;
+  $('#sBubble').onchange=()=>LaunchWickApp.bubble();
+  $('#sNumber').onchange=e=>LaunchWickApp.setNumber(e.target.checked);
+  $('#sNotices').onchange=e=>LaunchWickApp.setNotices(e.target.checked);
+  $('#sUnpair').onclick=()=>LaunchWickApp.unpair();
+}
+// The app calls this when Android's answer changed a switch
+function settingsChanged(){if($('#sBubble')&&$('#sheet').classList.contains('on'))settings()}
+paint();
 async function load(){
   // The last list shows at once while the PC answers
   if(!DATA){try{const c=JSON.parse(localStorage.getItem('lw-state'));if(c){DATA=c;draw(c)}}catch(e){}}
@@ -5841,8 +5887,10 @@ async function run(p,a,title,extra){
   poll();
 }
 $('#reload').onclick=load;load();
-if(window.LaunchWickApp&&LaunchWickApp.bubble){$('#bubble').style.display='';$('#bubble').onclick=()=>LaunchWickApp.bubble()}
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()});
+$('#gear').onclick=settings;
+// Apps from before the settings still have the button
+if(window.LaunchWickApp&&LaunchWickApp.bubble&&!LaunchWickApp.settings){$('#bubble').style.display='';$('#bubble').onclick=()=>LaunchWickApp.bubble()}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){paint();load()}});
 // Over another app the window is only as high as what it shows
 if(window.LaunchWickApp&&LaunchWickApp.floating&&LaunchWickApp.floating()){
   document.body.classList.add('fit');
