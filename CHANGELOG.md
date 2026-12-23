@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.11
+
+- Commits in a repo or branch that was never pushed now count as not pushed. Before, LaunchWick said there was nothing to commit.
+- Apps that keep their Android project in an `android` folder, like HabitHell, get the Open app button.
+
 ## 0.3.10
 
 - Dropdowns mark only the chosen item. Pointing at another item no longer moves the mark to it.

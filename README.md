@@ -34,7 +34,7 @@ A button only shows when the folder supports it. Run needs a `dev` script in `pa
 | Button | What it does |
 |---|---|
 | Open link | Opens the live site in your browser. The address comes from Astro's `site` setting, a `homepage` in `package.json`, or the worker's route or custom domain. |
-| Open app | Opens an Android project in Android Studio; for Flutter and React Native, their `android` folder. iOS projects need Xcode on a Mac, so they get Commit and Discard only. |
+| Open app | Opens an Android project in Android Studio; for an app with its Android project in an `android` folder, like Flutter and React Native, that folder. iOS projects need Xcode on a Mac, so they get Commit and Discard only. |
 | Open | Opens a Unity project in the editor version it asks for, found where Unity Hub installs editors. If that version is missing, Unity Hub opens. Unreal projects open through Windows, which picks the right engine. |
 | Commit | Asks for a message, then commits everything and pushes, in a console you can watch. Leave the message empty to push only. |
 | Discard | Lists every uncommitted change, then puts the repo back to its last commit. New files are only deleted when you tick the box. |

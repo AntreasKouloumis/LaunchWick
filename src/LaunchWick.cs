@@ -872,7 +872,7 @@ namespace LaunchWick
 
     static class Brand
     {
-        public const string Version = "0.3.10";
+        public const string Version = "0.3.11";
         public const string Author = "Antreas Kouloumis";
         public const string Site = "https://www.antreaskouloumis.com";
 
@@ -1325,6 +1325,7 @@ namespace LaunchWick
             bool siteProject = Projects.HasDevScriptIn(folder) || Directory.GetFiles(folder, "astro.config.*").Length > 0;
             if (repo && worker != null && siteProject) return "Websites";
             if (worker != null) return "Web apps";
+            if (Projects.AndroidProject(folder) != null) return "Apps";
             if (!repo && Projects.Games(folder).Count > 0) return "Games";
             if (repo || Projects.HasDevScriptIn(folder)) return "Other";
             return null;
@@ -1502,7 +1503,7 @@ namespace LaunchWick
             if (has("pubspec.yaml")) return "Flutter";
             string pkg = System.IO.Path.Combine(folder, "package.json");
             if (File.Exists(pkg) && File.ReadAllText(pkg).Contains("\"react-native\"")) return "React Native";
-            if (has("build.gradle") || has("build.gradle.kts") || has("settings.gradle") || has("settings.gradle.kts")) return "Android";
+            if (IsGradle(folder)) return "Android";
             try
             {
                 if (Directory.GetDirectories(folder, "*.xcodeproj").Length > 0 || Directory.GetDirectories(folder, "*.xcworkspace").Length > 0) return "iOS";
@@ -1511,17 +1512,19 @@ namespace LaunchWick
             return null;
         }
 
-        // The folder Android Studio should open: the app itself, or its android folder in Flutter and React Native
+        static bool IsGradle(string folder)
+        {
+            return new[] { "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts" }.Any(n => File.Exists(System.IO.Path.Combine(folder, n)));
+        }
+
+        // The folder Android Studio should open: the app itself, or the android folder inside it
         public static string AndroidProject(string folder)
         {
             string type = AppType(folder);
             if (type == "Android") return folder;
-            if (type == "Flutter" || type == "React Native")
-            {
-                string android = System.IO.Path.Combine(folder, "android");
-                return Directory.Exists(android) ? android : null;
-            }
-            return null;
+            string android = System.IO.Path.Combine(folder, "android");
+            if (type == "Flutter" || type == "React Native") return Directory.Exists(android) ? android : null;
+            return IsGradle(android) ? android : null;
         }
 
         static bool HasScript(string folder, string script)
@@ -1664,10 +1667,17 @@ namespace LaunchWick
             Changes c = new Changes { IsRepo = true };
             string status = Git(repo, "status --porcelain");
             if (status != null) c.Files = status.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Length;
-            string ahead = Git(repo, "rev-list --count @{u}..HEAD");
-            int n;
-            if (ahead != null && int.TryParse(ahead.Trim(), out n)) c.Ahead = n;
+            c.Ahead = Unpushed(repo);
             return c;
+        }
+
+        // A branch that was never pushed has no upstream; its commits count when no branch on origin has them
+        static int Unpushed(string repo)
+        {
+            string ahead = Git(repo, "rev-list --count @{u}..HEAD");
+            if (ahead == null && Git(repo, "remote get-url origin") != null) ahead = Git(repo, "rev-list --count HEAD --not --remotes=origin");
+            int n;
+            return ahead != null && int.TryParse(ahead.Trim(), out n) ? n : 0;
         }
 
         public static string Describe(Changes c)
@@ -3500,11 +3510,9 @@ namespace LaunchWick
                         StringBuilder body = new StringBuilder();
                         foreach (string r in repos)
                         {
-                            string status = Projects.Git(r, "status --porcelain");
-                            bool dirty = !string.IsNullOrEmpty(status);
-                            string ahead = Projects.Git(r, "rev-list --count @{u}..HEAD");
-                            bool unpushed = ahead != null && ahead.Trim() != "0";
-                            if (dirty || unpushed) body.Append(Scripts.CommitBlock(r, dirty ? d.MessageFor(r) : null));
+                            Changes c = Projects.RepoChanges(r);
+                            bool dirty = c.Files > 0;
+                            if (dirty || c.Ahead > 0) body.Append(Scripts.CommitBlock(r, dirty ? d.MessageFor(r) : null));
                         }
                         if (body.Length == 0) { UI.Say(this, "Every " + project + " repo is committed and pushed."); return; }
                         Scripts.Open("Commit " + project, body.ToString());
