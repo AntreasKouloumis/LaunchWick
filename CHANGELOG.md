@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.15
+
+- Projects with two or more `Build` bats get **All builds** in the Build menu, on the panel and the phone. It runs them one after another, and a failed one does not stop the rest.
+- A failed build names the bat that failed.
+- The phone app gets the names of the projects with changes, so it can notify you about them.
+
 ## 0.3.14
 
 - The button next to a phone in **Settings > Phone app** says Unpair, like the one on the phone.

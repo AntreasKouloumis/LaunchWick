@@ -50,6 +50,8 @@ The dot before each name turns amber when a repo has uncommitted files or unpush
 
 Put a bat in a `Controls` folder inside a project and it becomes a button. Its name decides the icon: `Run`, `Build`, `Commit`, `Publish`, `Deploy`, `Take Offline` or any other name. Where a bat does the same job as a built-in button, the built-in one shows. LaunchWick picks up new bats while it runs.
 
+With two or more `Build` bats, the Build menu also has **All builds**, which runs them one after another. A failed one does not stop the rest.
+
 To keep `Controls` out of a repo without touching its `.gitignore`, add `Controls/` to `.git/info/exclude`.
 
 ## The website setup

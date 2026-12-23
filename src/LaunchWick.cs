@@ -872,7 +872,7 @@ namespace LaunchWick
 
     static class Brand
     {
-        public const string Version = "0.3.14";
+        public const string Version = "0.3.15";
         public const string Author = "Antreas Kouloumis";
         public const string Site = "https://www.antreaskouloumis.com";
 
@@ -1287,6 +1287,7 @@ namespace LaunchWick
     class ActionItem
     {
         public string Verb, Label, Path, Builtin, Repo;
+        public List<string> Bats; // what "All builds" runs, in order
     }
 
     class Changes
@@ -1461,6 +1462,13 @@ namespace LaunchWick
             HashSet<string> builtIn = new HashSet<string>(list.Select(a => a.Verb));
             if (builtIn.Contains("Access")) builtIn.Add("Set Password");
             list.AddRange(bats.Where(b => !builtIn.Contains(b.Verb)));
+
+            // Several builds can run in one go, unless a "Build All" bat of your own does that.
+            // LaunchWick's own build goes last: accepting its update closes this copy, and the builds still waiting with it.
+            List<ActionItem> builds = list.Where(a => a.Verb == "Build").ToList();
+            if (builds.Count > 1 && !builds.Any(a => a.Label.Equals("All", StringComparison.OrdinalIgnoreCase) || a.Label.StartsWith("All ", StringComparison.OrdinalIgnoreCase)))
+                list.Add(new ActionItem { Verb = "Build", Label = "All builds", Builtin = "build-all", Repo = folder,
+                    Bats = builds.OrderBy(a => a.Label == Program.Name).ThenBy(a => a.Label).Select(a => a.Path).ToList() });
             return list;
         }
 
@@ -3301,6 +3309,7 @@ namespace LaunchWick
                     // Several actions with one verb: the icon opens a list, single repos first and "all" last
                     b = UI.IconButton(Glyph.For(verb) + Glyph.Caret, verb == "Commit" ? "Commit and push one " + project + " repo, or all of them"
                         : verb == "Discard" ? "Discard changes in one " + project + " repo, or all of them"
+                        : verb == "Build" ? "Build one " + project + " app, or all of them"
                         : verb == "Open" ? "Open one of the " + project + " projects in its engine" : verb + ", choose one");
                     b.Width = Look.S(42);
                     ContextMenuStrip drop = UI.Menu();
@@ -3398,10 +3407,24 @@ namespace LaunchWick
             }, TaskScheduler.FromCurrentSynchronizationContext());
         }
 
-        // The number on the phone's bubble: the projects with an amber dot
+        // For the phone's bubble and notifications: the projects with an amber dot, and what is open in each
         void CountDots()
         {
-            Relay.SetDots(projectRepos.Values.Count(repos => repos.Any(r => { Changes c; return repoChanges.TryGetValue(r, out c) && (c.Files > 0 || c.Ahead > 0); })));
+            List<KeyValuePair<string, string>> open = new List<KeyValuePair<string, string>>();
+            foreach (KeyValuePair<string, List<string>> kv in projectRepos)
+            {
+                Changes sum = new Changes { IsRepo = true };
+                foreach (string r in kv.Value)
+                {
+                    Changes c;
+                    if (!repoChanges.TryGetValue(r, out c)) continue;
+                    sum.Files += c.Files;
+                    sum.Ahead += c.Ahead;
+                }
+                string what = Projects.Describe(sum);
+                if (what != null) open.Add(new KeyValuePair<string, string>(kv.Key, what));
+            }
+            Relay.SetDots(open);
         }
 
         // A project's dot from its repos' latest results
@@ -3497,12 +3520,15 @@ namespace LaunchWick
             {
                 if (a.Builtin == null)
                 {
-                    if (a.Verb == "Build") { Build(project, a.Path); return; }
+                    if (a.Verb == "Build") { Build(project, new List<string> { a.Path }); return; }
                     Process.Start(new ProcessStartInfo(a.Path) { WorkingDirectory = Path.GetDirectoryName(a.Path), UseShellExecute = true });
                     return;
                 }
                 switch (a.Builtin)
                 {
+                    case "build-all":
+                        Build(project, a.Bats);
+                        break;
                     case "commit":
                     {
                         CommitDialog d = new CommitDialog(Path.GetFileName(a.Repo), new List<string> { a.Repo });
@@ -3584,16 +3610,25 @@ namespace LaunchWick
             }
         }
 
-        // Builds run without a console window; only a failed one shows what it said
-        void Build(string project, string bat)
+        // Builds run without a console window, one after another; only a failed one shows what it said, and the rest still run
+        void Build(string project, List<string> bats)
         {
+            string bat = bats[0], name = Path.GetFileNameWithoutExtension(bat);
             string log = Scripts.TempFile("");
             ProcessStartInfo info = new ProcessStartInfo("cmd.exe", "/c \"\"" + bat + "\" <nul >\"" + log + "\" 2>&1\"") { WorkingDirectory = Path.GetDirectoryName(bat), UseShellExecute = false, CreateNoWindow = true };
             Process p = Process.Start(info);
-            Task.Factory.StartNew(() => { p.WaitForExit(); return p.ExitCode; }).ContinueWith(t =>
+            // The default scheduler by name: a build started by the one before it would otherwise wait on the panel's own thread
+            Task.Factory.StartNew(() => { p.WaitForExit(); return p.ExitCode; }, System.Threading.CancellationToken.None, TaskCreationOptions.None, TaskScheduler.Default).ContinueWith(t =>
             {
                 p.Dispose();
-                if (IsDisposed || t.Result == 0) return;
+                if (IsDisposed) return;
+                // Before the message, which waits for a click
+                if (bats.Count > 1)
+                {
+                    try { Build(project, bats.Skip(1).ToList()); }
+                    catch (Exception e) { UI.Say(this, Path.GetFileNameWithoutExtension(bats[1]) + " did not start: " + e.Message); }
+                }
+                if (t.Result == 0) return;
                 string said = "";
                 try
                 {
@@ -3603,7 +3638,7 @@ namespace LaunchWick
                 // The bat's own "Press any key" has no window to press it in
                 said = Regex.Replace(said, "\\n[^\\n]*\\. \\. \\.\\s*$", "").Trim();
                 if (said.Length > 900) said = "..." + said.Substring(said.Length - 900);
-                UI.Say(this, "Build " + project + " failed.\n\n" + said);
+                UI.Say(this, (name == "Build" ? "Build " + project : name) + " failed.\n\n" + said);
             }, TaskScheduler.FromCurrentSynchronizationContext());
         }
 
@@ -4167,7 +4202,7 @@ namespace LaunchWick
         class Job { public readonly StringBuilder Log = new StringBuilder(); public bool Done, Ok; }
 
         // The actions a phone can run; opening editors and running dev servers need the PC
-        static readonly string[] builtins = { "commit", "commit-all", "discard", "discard-all", "publish", "unveil", "deploy", "link", "run", "run-worker" };
+        static readonly string[] builtins = { "commit", "commit-all", "discard", "discard-all", "build-all", "publish", "unveil", "deploy", "link", "run", "run-worker" };
         static readonly string[] batVerbs = { "Publish", "Deploy", "Commit", "Build", "Unveil" };
 
 
@@ -4557,6 +4592,19 @@ namespace LaunchWick
                     }
                     return b.Length == 0 ? "echo Every repo is committed and pushed." : b.ToString();
                 }
+                case "build-all":
+                {
+                    // Each bat gets its own cmd, so its variables and exit do not reach the next one
+                    StringBuilder b = new StringBuilder("set \"FAILED=\"\r\n");
+                    foreach (string bat in a.Bats)
+                    {
+                        string file = bat.Replace("%", "%%"), name = Path.GetFileNameWithoutExtension(file);
+                        b.Append("cd /d \"" + Path.GetDirectoryName(file) + "\"\r\necho.\r\necho \"" + name + "\"\r\n");
+                        b.Append("cmd /c \"\"" + file + "\"\"\r\nif errorlevel 1 set \"FAILED=%FAILED% [" + name + "]\"\r\n");
+                    }
+                    b.Append("echo.\r\nif defined FAILED echo Failed:%FAILED%\r\nif defined FAILED exit /b 1\r\necho All " + a.Bats.Count + " builds are done.");
+                    return b.ToString();
+                }
                 case "publish": return Scripts.Publish(a.Repo);
                 case "unveil": return Scripts.Unveil(a.Repo);
                 case "deploy": return "cd /d \"" + a.Repo + "\"\r\ncall npx wrangler@latest deploy";
@@ -4787,13 +4835,13 @@ namespace LaunchWick
         // Tells every paired phone that something it can start has ended
         public static void Tell(string title, bool ok, string text) { lock (gate) foreach (PhoneLink l in links) l.Tell(title, ok, text); }
 
-        // How many projects have an amber dot; -1 until the panel has looked
-        public static volatile int Dots = -1;
+        // The projects with an amber dot and what is open in each; null until the panel has looked
+        public static volatile KeyValuePair<string, string>[] Dots;
 
-        public static void SetDots(int count)
+        public static void SetDots(List<KeyValuePair<string, string>> open)
         {
-            if (count == Dots) return;
-            Dots = count;
+            if (Dots != null && Dots.SequenceEqual(open)) return;
+            Dots = open.ToArray();
             lock (gate) foreach (PhoneLink l in links) l.TellDots();
         }
 
@@ -5028,9 +5076,11 @@ namespace LaunchWick
                 lock (telling)
                 {
                     ClientWebSocket s = socket;
-                    int count = Relay.Dots;
-                    if (s == null || session == null || count < 0) return;
-                    try { Reply(s, new Dictionary<string, object> { { "dots", count } }, new byte[0]); } catch { }
+                    KeyValuePair<string, string>[] open = Relay.Dots;
+                    if (s == null || session == null || open == null) return;
+                    // Older apps read only the number
+                    object[] projects = open.Select(p => (object)new Dictionary<string, object> { { "name", p.Key }, { "what", p.Value } }).ToArray();
+                    try { Reply(s, new Dictionary<string, object> { { "dots", open.Length }, { "projects", projects } }, new byte[0]); } catch { }
                 }
             });
         }
@@ -5745,7 +5795,7 @@ function settings(){
   const k=kept(),row=(id,label,on,able)=>'<label'+(able?'':' class=""off""')+'><span>'+label+'</span><input type=""checkbox"" id=""'+id+'""'+(on?' checked':'')+(able?'':' disabled')+'></label>';
   let h='<h3>Settings</h3>';
   // The bubble keeps the connection open, so the number and the notifications need it
-  if(k)h+='<div class=""card"">'+row('sBubble','Bubble over other apps',k.bubble,true)+row('sNumber','Number of projects with changes',k.number&&k.bubble,k.bubble)+row('sNotices','Notification when a job ends',k.notices&&k.bubble,k.bubble)+'</div>';
+  if(k)h+='<div class=""card"">'+row('sBubble','Bubble over other apps',k.bubble,true)+row('sNumber','Number of projects with changes',k.number&&k.bubble,k.bubble)+row('sNotices','Notifications for changes and finished jobs',k.notices&&k.bubble,k.bubble)+'</div>';
   h+='<div class=""card""><label><span>Theme</span><select id=""sTheme"">'+['Default'].concat(THEMES.map(t=>t[0])).map(n=>'<option'+(n===themeName()?' selected':'')+'>'+esc(n)+'</option>').join('')+'</select></label></div>';
   if(k)h+='<div class=""card""><div><span>'+esc(k.pc||'This PC')+'</span><button id=""sUnpair"">Unpair</button></div></div>';
   sheet(h);
