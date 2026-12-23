@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.14
+
+- The button next to a phone in **Settings > Phone app** says Unpair, like the one on the phone.
+
 ## 0.3.13
 
 - The phone page has settings: the bubble, its number, notifications, the seven themes of the panel, and Unpair. In a browser it has the themes.

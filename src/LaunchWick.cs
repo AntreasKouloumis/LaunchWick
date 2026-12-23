@@ -872,7 +872,7 @@ namespace LaunchWick
 
     static class Brand
     {
-        public const string Version = "0.3.13";
+        public const string Version = "0.3.14";
         public const string Author = "Antreas Kouloumis";
         public const string Site = "https://www.antreaskouloumis.com";
 
@@ -3910,20 +3910,20 @@ namespace LaunchWick
             scroll.Controls.Add(table);
             projects.Controls.Add(scroll);
 
-            // The LaunchWick app: pairing and removing count at once, without Save
+            // The LaunchWick app: pairing and unpairing count at once, without Save
             FlowLayoutPanel app = pages.Page("\uE8EA", "Phone app");
             Card phones = new Card(wide);
             TextBox relayBox = new TextBox { Text = state.RelayHost };
             Draw.Placeholder(relayBox, "Set up when you pair");
             Action<Phone> showPhone = p =>
             {
-                Button remove = UI.TextButton("Remove", false);
+                Button remove = UI.TextButton("Unpair", false);
                 phones.Row(p.Name + (Relay.Online(p) ? ", connected" : ""), remove);
-                remove.AccessibleName = "Remove " + p.Name;
+                remove.AccessibleName = "Unpair " + p.Name;
                 Control name = phones.Controls[phones.Controls.Count - 2];
                 remove.Click += (s, e) =>
                 {
-                    if (!UI.Ask(dlg, "Remove " + p.Name + "? It loses access to this PC at once.", "Remove", true)) return;
+                    if (!UI.Ask(dlg, "Unpair " + p.Name + "? It loses access to this PC at once.", "Unpair", true)) return;
                     Relay.Remove(p);
                     state.Phones.Remove(p);
                     SaveState();
