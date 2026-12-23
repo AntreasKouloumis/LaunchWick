@@ -872,7 +872,7 @@ namespace LaunchWick
 
     static class Brand
     {
-        public const string Version = "0.3.11";
+        public const string Version = "0.3.12";
         public const string Author = "Antreas Kouloumis";
         public const string Site = "https://www.antreaskouloumis.com";
 
@@ -3393,8 +3393,15 @@ namespace LaunchWick
                 foreach (KeyValuePair<string, List<string>> kv in t.Result.Item1) projectRepos[kv.Key] = kv.Value;
                 repoChanges = t.Result.Item2;
                 foreach (string n in projectRepos.Keys) PaintDot(n);
+                CountDots();
                 WatchRepos();
             }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+
+        // The number on the phone's bubble: the projects with an amber dot
+        void CountDots()
+        {
+            Relay.SetDots(projectRepos.Values.Count(repos => repos.Any(r => { Changes c; return repoChanges.TryGetValue(r, out c) && (c.Files > 0 || c.Ahead > 0); })));
         }
 
         // A project's dot from its repos' latest results
@@ -3478,6 +3485,7 @@ namespace LaunchWick
                 repoChanges = updated;
                 foreach (KeyValuePair<string, List<string>> kv in projectRepos)
                     if (kv.Value.Any(r => t.Result.ContainsKey(r))) PaintDot(kv.Key);
+                CountDots();
             }, TaskScheduler.FromCurrentSynchronizationContext());
         }
 
@@ -4779,6 +4787,16 @@ namespace LaunchWick
         // Tells every paired phone that something it can start has ended
         public static void Tell(string title, bool ok, string text) { lock (gate) foreach (PhoneLink l in links) l.Tell(title, ok, text); }
 
+        // How many projects have an amber dot; -1 until the panel has looked
+        public static volatile int Dots = -1;
+
+        public static void SetDots(int count)
+        {
+            if (count == Dots) return;
+            Dots = count;
+            lock (gate) foreach (PhoneLink l in links) l.TellDots();
+        }
+
         public static void Stop()
         {
             lock (gate) { foreach (PhoneLink l in links) l.Stop(); links.Clear(); }
@@ -4977,6 +4995,7 @@ namespace LaunchWick
         void Greet(ClientWebSocket s)
         {
             CloseTubes(); // they belong to the last visit
+            wantsDots = false;
             session = Relay.Secret();
             last = 0;
             Reply(s, new Dictionary<string, object> { { "hello", session }, { "pc", Environment.MachineName } }, new byte[0]);
@@ -4994,6 +5013,26 @@ namespace LaunchWick
             News n = new News { Id = id, At = DateTime.UtcNow, Header = new Dictionary<string, object> { { "event", id }, { "title", title }, { "ok", ok }, { "text", text } } };
             lock (news) news.Add(n);
             ThreadPool.QueueUserWorkItem(delegate { TellNews(); });
+        }
+
+        // Only a phone that asked for the number of dots gets it: older apps do not know the message
+        volatile bool wantsDots;
+        readonly object telling = new object();
+
+        public void TellDots()
+        {
+            if (!wantsDots) return;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                // One at a time, each with the number of that moment, so an old number never arrives last
+                lock (telling)
+                {
+                    ClientWebSocket s = socket;
+                    int count = Relay.Dots;
+                    if (s == null || session == null || count < 0) return;
+                    try { Reply(s, new Dictionary<string, object> { { "dots", count } }, new byte[0]); } catch { }
+                }
+            });
         }
 
         void TellNews()
@@ -5024,6 +5063,7 @@ namespace LaunchWick
             }
             string tube = Text(d, "tube");
             if (tube.Length > 0) { Tubes(s, tube, d); return; }
+            if (d.ContainsKey("dots")) { wantsDots = true; TellDots(); return; }
             string seen = Text(d, "seen");
             if (seen.Length > 0) { lock (news) news.RemoveAll(x => x.Id == seen); return; }
             ThreadPool.QueueUserWorkItem(delegate

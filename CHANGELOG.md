@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.12
+
+- The phone app's bubble gets the number of projects with an amber dot, and a new number as soon as it changes.
+
 ## 0.3.11
 
 - Commits in a repo or branch that was never pushed now count as not pushed. Before, LaunchWick said there was nothing to commit.
