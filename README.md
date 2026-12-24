@@ -62,6 +62,8 @@ Publish, Access and Unveil follow one setup: work happens on `develop`, the live
 
 A project with an `.apk` gets an **Install** button. It puts the newest APK on the phone or headset that is plugged in. LaunchWick looks in the project folder, in `Builds`, and where Android Studio, Flutter and React Native put theirs. It needs adb, which comes with Android Studio, and USB debugging turned on in the device's developer options.
 
+**Install** in the phone app needs no cable and no adb: the newest APK travels through the relay and is installed on that phone.
+
 ## Phone app
 
 [LaunchWick Mobile](https://github.com/AntreasKouloumis/LaunchWickMobile) is an Android app with the same projects and buttons. In **Settings > Phone app**, click **Pair a phone** and scan the code. The first time, LaunchWick puts a small relay on your own Cloudflare account: log in when the browser asks. The free plan is enough, and it needs [Node.js](https://nodejs.org). **Run** in the app starts a website or web app on this PC and opens it on the phone. Messages are encrypted between the phone and this PC. The relay is `assets/relay.js`; to run your own, change its address on the same page.

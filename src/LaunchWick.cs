@@ -872,7 +872,7 @@ namespace LaunchWick
 
     static class Brand
     {
-        public const string Version = "0.3.16";
+        public const string Version = "0.3.17";
         public const string Author = "Antreas Kouloumis";
         public const string Site = "https://www.antreaskouloumis.com";
 
@@ -4207,8 +4207,11 @@ namespace LaunchWick
 
         class Job { public readonly StringBuilder Log = new StringBuilder(); public bool Done, Ok; }
 
+        // Small enough that a slow upload sends each part well within the link's 20 seconds
+        const int ApkPart = 524288;
+
         // The actions a phone can run; opening editors and running dev servers need the PC
-        static readonly string[] builtins = { "commit", "commit-all", "discard", "discard-all", "build-all", "publish", "unveil", "deploy", "link", "run", "run-worker" };
+        static readonly string[] builtins = { "commit", "commit-all", "discard", "discard-all", "build-all", "publish", "unveil", "deploy", "link", "run", "run-worker", "install" };
         static readonly string[] batVerbs = { "Publish", "Deploy", "Commit", "Build", "Unveil" };
 
 
@@ -4422,6 +4425,32 @@ namespace LaunchWick
                 lock (gate) jobs.TryGetValue(Get(q, "id"), out j);
                 if (j == null) { Send(s, 404, "text/plain", "No such job."); return; }
                 lock (j) Json(s, new Dictionary<string, object> { { "done", j.Done }, { "ok", j.Ok }, { "log", j.Log.ToString() } });
+                return;
+            }
+            // An app for the phone itself: first its size and hash, then its bytes in parts from "at"
+            if (method == "GET" && bare == "/api/apk")
+            {
+                ActionItem a = Find(Get(q, "p"), Get(q, "a"));
+                if (a == null || a.Builtin != "install" || !File.Exists(a.Repo)) { Send(s, 404, "text/plain", "That app is gone. Refresh."); return; }
+                long at;
+                bool part = long.TryParse(Get(q, "at"), out at);
+                // A build may replace the file meanwhile; the phone sees that by the hash
+                using (FileStream apk = new FileStream(a.Repo, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    if (!part)
+                    {
+                        using (SHA256 sha = SHA256.Create())
+                            Json(s, new Dictionary<string, object> { { "size", apk.Length }, { "sha256", BitConverter.ToString(sha.ComputeHash(apk)).Replace("-", "").ToLowerInvariant() } });
+                        return;
+                    }
+                    if (at < 0 || at >= apk.Length) { Send(s, 400, "text/plain", "The app changed on the PC. Try again."); return; }
+                    byte[] data = new byte[(int)Math.Min(ApkPart, apk.Length - at)];
+                    apk.Position = at;
+                    int got = 0;
+                    while (got < data.Length) { int n = apk.Read(data, got, data.Length - got); if (n <= 0) break; got += n; }
+                    if (got < data.Length) { Send(s, 400, "text/plain", "The app changed on the PC. Try again."); return; }
+                    Send(s, 200, "application/octet-stream", data);
+                }
                 return;
             }
             if (method == "POST" && bare == "/api/site")
@@ -5776,7 +5805,7 @@ const warn=['Unveil','Discard','Take Offline'],go=['Publish','Deploy'];
 const P={ Discard:'<path d=""M9 7L4 12l5 5M4 12h11a5 5 0 0 1 0 10h-3""/>', 'Open link':'<path d=""M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5""/>',
  Commit:'<path d=""M12 17V5M7 10l5-5 5 5M5 20h14""/>', Publish:'<circle cx=""12"" cy=""12"" r=""9""/><path d=""M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18""/>',
  Deploy:'<circle cx=""12"" cy=""12"" r=""9""/><path d=""M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18""/>', Unveil:'<rect x=""5"" y=""11"" width=""14"" height=""9"" rx=""2""/><path d=""M8 11V7a4 4 0 0 1 7.5-2""/>',
- Run:'<path d=""M8 5l11 7-11 7z""/>',
+ Run:'<path d=""M8 5l11 7-11 7z""/>', Install:'<path d=""M12 4v12M7 11l5 5 5-5M5 20h14""/>',
  Build:'<path d=""M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.4 2.4-2.6-.6-.6-2.6z""/>' };
 const ICON=v=>'<svg viewBox=""0 0 24 24"" fill=""none"" stroke=""currentColor"" stroke-width=""1.8"" stroke-linecap=""round"" stroke-linejoin=""round"">'+(P[v]||'<path d=""M5 4h14v16H5zM8 8h8M8 12h8M8 16h5""/>')+'</svg>';
 const CARET='<svg class=""c"" viewBox=""0 0 10 10"" fill=""none"" stroke=""currentColor"" stroke-width=""1.6""><path d=""M2 3.5l3 3 3-3""/></svg>';
@@ -5832,8 +5861,8 @@ function draw(d){
     h+='<h2>'+esc(g.kind)+'</h2>';
     for(const p of g.projects){
       const verbs={};
-      // Only the app can show a site that runs on the PC
-      for(const a of p.actions)if(!runs(a)||window.LaunchWickApp&&LaunchWickApp.site)(verbs[a.verb]=verbs[a.verb]||[]).push(a);
+      // Only the app can show a site that runs on the PC, or install an app on this phone
+      for(const a of p.actions)if((!runs(a)||window.LaunchWickApp&&LaunchWickApp.site)&&(a.kind!=='install'||window.LaunchWickApp&&LaunchWickApp.install))(verbs[a.verb]=verbs[a.verb]||[]).push(a);
       const order=Object.keys(verbs).sort((x,y)=>verbs[x][0].rank-verbs[y][0].rank||x.localeCompare(y));
       h+='<div class=""r""><div class=""n""><span class=""dot'+(p.dirty?'':' off')+'""></span>'+esc(p.name)+'</div><div class=""acts"">';
       for(const v of order){
@@ -5864,6 +5893,7 @@ $('#list').addEventListener('click',e=>{
 async function act(p,x){
   const a=x.id,v=x.verb,k=x.kind;
   if(runs(x)){site(p,a);return}
+  if(k==='install'){install(p,x);return}
   if(k==='link'){hide();window.open(x.url,'_blank');return}
   if(k==='commit'||k==='commit-all'){
     sheet('<h3>Commit '+esc(p)+'</h3><p class=""state"">Reading the changes...</p>');
@@ -5930,6 +5960,16 @@ async function site(p,a){
     await new Promise(f=>setTimeout(f,1000));
   }
 }
+// Gets the app from the PC and hands it to Android, which asks first when it has to
+async function install(p,x){
+  sheet('<h3>Install '+esc(x.label)+'</h3><p class=""state"" id=""in"">Getting it from your PC...</p><div class=""row""><button id=""cl"">Close</button></div>');
+  $('#cl').onclick=hide;
+  const st=$('#in');
+  const r=await new Promise(done=>{const id=String(Date.now())+Math.random();waiting[id]=done;LaunchWickApp.install(id,'p='+encodeURIComponent(p)+'&a='+x.id,x.label)});
+  st.className='state '+(r.ok?'ok':'bad');st.textContent=await r.text();
+}
+// The app calls this with how much has arrived, in percent
+function installStep(n){const st=$('#in');if(st)st.textContent=n<100?'Getting it from your PC, '+n+'%':'Installing...'}
 async function run(p,a,title,extra){
   sheet('<h3>'+esc(title)+'</h3><p class=""state"" id=""st"">Running on your PC...</p><pre class=""log"" id=""log""></pre><div class=""row""><button id=""cl"">Close</button></div>');
   $('#cl').onclick=()=>{hide();load()};

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.17
+
+- **Install** works from the phone app, without a cable. The app travels through the encrypted relay and lands on the phone you tapped it on.
+
 ## 0.3.16
 
 - **Install** appears as soon as an app is built. Before, it waited until a bat changed or LaunchWick restarted.
