@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.18
+
+- The arrow in the corner of the windows on the phone page points down, because it closes them. Before, it pointed up.
+- **Build** no longer needs a bat: Android and .NET apps get it from their project files, on the panel and the phone. A `Build` bat for the same app no longer shows.
+- LaunchWick has a `LaunchWick.csproj`, so its own Build button needs no bat either.
+- **Run** no longer needs a bat for apps, on their own or in a suite. It starts the exe a build left in the app's folder, or opens its page while there is no exe.
+- Folded, the close button sits closer to the edge of the panel.
+
 ## 0.3.17
 
 - **Install** works from the phone app, without a cable. The app travels through the encrypted relay and lands on the phone you tapped it on.

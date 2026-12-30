@@ -872,7 +872,7 @@ namespace LaunchWick
 
     static class Brand
     {
-        public const string Version = "0.3.17";
+        public const string Version = "0.3.18";
         public const string Author = "Antreas Kouloumis";
         public const string Site = "https://www.antreaskouloumis.com";
 
@@ -1287,7 +1287,7 @@ namespace LaunchWick
     class ActionItem
     {
         public string Verb, Label, Path, Builtin, Repo;
-        public List<string> Bats; // what "All builds" runs, in order
+        public List<ActionItem> Builds; // what "All builds" runs, in order
     }
 
     class Changes
@@ -1306,7 +1306,7 @@ namespace LaunchWick
             { "Suites", "A folder of several repos: open, commit and discard each one, or all at once." },
             { "Websites", "A site with a worker: open its link, run, commit, discard, publish, set access and unveil." },
             { "Games", "A Unity or Unreal project: open it in its engine, commit and discard." },
-            { "Apps", "An Android, iOS, Flutter or React Native app: open it in Android Studio, run, commit and discard." },
+            { "Apps", "An Android, .NET, iOS, Flutter or React Native app: open it in Android Studio, run, build, commit and discard." },
             { "Web apps", "A Cloudflare worker: open its link, run and deploy." },
             { "Other", "Any git repo: commit and discard, and run if it has a dev script." },
         };
@@ -1326,7 +1326,7 @@ namespace LaunchWick
             bool siteProject = Projects.HasDevScriptIn(folder) || Directory.GetFiles(folder, "astro.config.*").Length > 0;
             if (repo && worker != null && siteProject) return "Websites";
             if (worker != null) return "Web apps";
-            if (Projects.AndroidProject(folder) != null) return "Apps";
+            if (Projects.AndroidProject(folder) != null || Projects.DotNetProject(folder) != null) return "Apps";
             if (!repo && Projects.Games(folder).Count > 0) return "Games";
             if (repo || Projects.HasDevScriptIn(folder)) return "Other";
             return null;
@@ -1452,6 +1452,17 @@ namespace LaunchWick
                 if (type == "Flutter") list.Add(new ActionItem { Verb = "Run", Label = project, Builtin = "flutter", Repo = folder });
                 else if (type == "React Native" && HasScript(folder, "start") && !HasDevScript(folder)) list.Add(new ActionItem { Verb = "Run", Label = project, Builtin = "npm-start", Repo = folder });
             }
+            // Android and .NET apps build without a bat, here or in the repos of a suite
+            foreach (string app in new[] { folder }.Concat(repos).Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                string name = System.IO.Path.GetFileName(app), android = AndroidBuild(app);
+                if (DotNetProject(app) != null) list.Add(new ActionItem { Verb = "Build", Label = name, Builtin = "build-dotnet", Repo = app });
+                if (android != null) list.Add(new ActionItem { Verb = "Build", Label = android == app ? name : name + " Mobile", Builtin = "build-android", Repo = app });
+            }
+            // A finished app runs without a bat too: the exe a build left in its folder, or its page while there is none
+            if ((kind == "Apps" || kind == "Suites") && !list.Any(a => a.Verb == "Run"))
+                foreach (string app in new[] { folder }.Concat(repos).Distinct(StringComparer.OrdinalIgnoreCase))
+                    if (AppToRun(app) != null) list.Add(new ActionItem { Verb = "Run", Label = System.IO.Path.GetFileName(app), Builtin = "run-app", Repo = app });
             if (kind == "Web apps" && worker != null)
             {
                 if (!HasDevScript(folder)) list.Add(new ActionItem { Verb = "Run", Label = project, Builtin = "run-worker", Repo = folder });
@@ -1459,16 +1470,19 @@ namespace LaunchWick
             }
 
             // Your bats add to these; where one does the same job as a built-in action, the built-in one shows
-            HashSet<string> builtIn = new HashSet<string>(list.Select(a => a.Verb));
+            HashSet<string> builtIn = new HashSet<string>(list.Where(a => a.Verb != "Build").Select(a => a.Verb));
             if (builtIn.Contains("Access")) builtIn.Add("Set Password");
-            list.AddRange(bats.Where(b => !builtIn.Contains(b.Verb)));
+            // A project can have more builds than the built-in ones, so there only the bats for the same app make way
+            Func<ActionItem, string> built = a => a.Label.Replace(" ", "").ToLowerInvariant();
+            HashSet<string> builtApps = new HashSet<string>(list.Where(a => a.Verb == "Build").Select(built));
+            list.AddRange(bats.Where(b => !builtIn.Contains(b.Verb) && !(b.Verb == "Build" && builtApps.Contains(built(b)))));
 
             // Several builds can run in one go, unless a "Build All" bat of your own does that.
             // LaunchWick's own build goes last: accepting its update closes this copy, and the builds still waiting with it.
             List<ActionItem> builds = list.Where(a => a.Verb == "Build").ToList();
             if (builds.Count > 1 && !builds.Any(a => a.Label.Equals("All", StringComparison.OrdinalIgnoreCase) || a.Label.StartsWith("All ", StringComparison.OrdinalIgnoreCase)))
                 list.Add(new ActionItem { Verb = "Build", Label = "All builds", Builtin = "build-all", Repo = folder,
-                    Bats = builds.OrderBy(a => a.Label == Program.Name).ThenBy(a => a.Label).Select(a => a.Path).ToList() });
+                    Builds = builds.OrderBy(a => a.Label == Program.Name).ThenBy(a => a.Label).ToList() });
             return list;
         }
 
@@ -1533,6 +1547,50 @@ namespace LaunchWick
             string android = System.IO.Path.Combine(folder, "android");
             if (type == "Flutter" || type == "React Native") return Directory.Exists(android) ? android : null;
             return IsGradle(android) ? android : null;
+        }
+
+        // The Gradle project of an Android app that LaunchWick can build, or null. Flutter and React Native have their own tools.
+        public static string AndroidBuild(string folder)
+        {
+            string type = AppType(folder), android = AndroidProject(folder);
+            if (android == null || type == "Flutter" || type == "React Native") return null;
+            return File.Exists(System.IO.Path.Combine(android, "gradlew.bat")) && IsGradle(System.IO.Path.Combine(android, "app")) ? android : null;
+        }
+
+        // The .csproj of a .NET app, in the folder itself or in its windows folder, or null.
+        // Unity writes .csproj files too, and a library has no exe to start.
+        public static string DotNetProject(string folder)
+        {
+            try
+            {
+                if (IsGame(folder)) return null;
+                foreach (string dir in new[] { folder, System.IO.Path.Combine(folder, "windows") })
+                {
+                    if (!Directory.Exists(dir)) continue;
+                    string[] apps = Directory.GetFiles(dir, "*.csproj").Where(f => Regex.IsMatch(File.ReadAllText(f), "<OutputType>\\s*(Win)?Exe\\s*</OutputType>", RegexOptions.IgnoreCase)).ToArray();
+                    if (apps.Length == 1) return apps[0];
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return null;
+        }
+
+        // What Run starts for an app: the exe a build put in its folder, else the page it is made of, else nothing.
+        // LaunchWick itself is running already.
+        public static string AppToRun(string folder)
+        {
+            string project = DotNetProject(folder);
+            if (project != null)
+            {
+                Match named = Regex.Match(File.ReadAllText(project), "<AssemblyName>\\s*([^<$]+?)\\s*</AssemblyName>");
+                string name = named.Success ? named.Groups[1].Value : System.IO.Path.GetFileNameWithoutExtension(project);
+                string exe = System.IO.Path.Combine(folder, name + ".exe");
+                if (name == Program.Name) return null;
+                if (File.Exists(exe)) return exe;
+            }
+            string page = System.IO.Path.Combine(folder, "index.html");
+            return File.Exists(page) && !HasDevScript(folder) && WorkerName(folder) == null ? page : null;
         }
 
         static bool HasScript(string folder, string script)
@@ -1752,6 +1810,59 @@ namespace LaunchWick
             string path = Path.Combine(dir, "message-" + DateTime.Now.Ticks + ".txt");
             File.WriteAllText(path, text, new UTF8Encoding(false));
             return path;
+        }
+
+        // The file that runs a build: your own bat, or a script written for this build
+        public static string BuildFile(ActionItem a)
+        {
+            if (a.Builtin == null) return a.Path;
+            Directory.CreateDirectory(dir);
+            string path = Path.Combine(dir, "Build-" + Regex.Replace(a.Label, "[^A-Za-z0-9]+", "-") + "-" + DateTime.Now.Ticks + ".cmd");
+            string body = a.Builtin == "build-android" ? BuildAndroid(a.Repo) : BuildDotNet(a.Repo);
+            File.WriteAllText(path, "@echo off\r\nchcp 65001 >nul\r\n" + body + "\r\n", new UTF8Encoding(false));
+            return path;
+        }
+
+        // Tests and builds the release APK with the Java and SDK that come with Android Studio, puts it in the app's folder and shows it
+        static string BuildAndroid(string app)
+        {
+            string apk = Path.Combine(app, Path.GetFileName(app) + ".apk").Replace("%", "%%");
+            string made = "app\\build\\outputs\\apk\\release\\app-release.apk";
+            return "cd /d \"" + Projects.AndroidBuild(app).Replace("%", "%%") + "\" || exit /b 1\r\n" +
+                "if not defined JAVA_HOME if exist \"%ProgramFiles%\\Android\\Android Studio\\jbr\" set \"JAVA_HOME=%ProgramFiles%\\Android\\Android Studio\\jbr\"\r\n" +
+                "if not defined ANDROID_HOME if exist \"%LOCALAPPDATA%\\Android\\Sdk\" set \"ANDROID_HOME=%LOCALAPPDATA%\\Android\\Sdk\"\r\n" +
+                "if not defined ANDROID_HOME if not exist local.properties (echo The Android SDK was not found. Install Android Studio first.& exit /b 1)\r\n" +
+                "call .\\gradlew.bat --no-daemon --console=plain testDebugUnitTest assembleRelease\r\nif errorlevel 1 exit /b 1\r\n" +
+                "if not exist " + made + " (echo There is no signed app-release.apk. Android only installs signed apps: add a signing config for the release build.& exit /b 1)\r\n" +
+                // Moved, so there is only ever one app file
+                "move /y " + made + " \"" + apk + "\" >nul\r\nif errorlevel 1 exit /b 1\r\n" +
+                "explorer /select,\"" + apk + "\"\r\nexit /b 0";
+        }
+
+        // Publishes one exe with the .NET SDK, puts it in the app's folder and starts it
+        static string BuildDotNet(string app)
+        {
+            string project = Projects.DotNetProject(app), text = File.ReadAllText(project), folder = Path.GetDirectoryName(project);
+            Match named = Regex.Match(text, "<AssemblyName>\\s*([^<$]+?)\\s*</AssemblyName>");
+            string name = (named.Success ? named.Groups[1].Value : Path.GetFileNameWithoutExtension(project)).Replace("%", "%%");
+            string made = "bin\\out\\" + name + ".exe", exe = Path.Combine(app.Replace("%", "%%"), name + ".exe");
+            // A .NET Framework app is always one exe that uses the .NET of Windows, so it takes none of these settings
+            bool ready = text.Contains("<PublishSingleFile>") || Regex.IsMatch(text, "<TargetFramework>\\s*net[1-4]\\d");
+            // Only an app that knows --quit is asked to: any other would start instead, and the build would wait for it
+            bool quits = Directory.GetFiles(folder, "*.cs").Any(f => File.ReadAllText(f).Contains("\"--quit\""));
+            return "cd /d \"" + folder.Replace("%", "%%") + "\" || exit /b 1\r\n" +
+                "where dotnet >nul 2>nul\r\nif errorlevel 1 (echo The .NET SDK was not found. Install it from https://dotnet.microsoft.com/download& exit /b 1)\r\n" +
+                "dotnet publish \"" + Path.GetFileName(project).Replace("%", "%%") + "\" -c Release -o bin\\out -v q -nologo" +
+                (ready ? "" : " -r win-x64 --self-contained false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none") +
+                "\r\nif errorlevel 1 exit /b 1\r\n" +
+                "if not exist \"" + made + "\" (echo The build made no " + name + ".exe.& exit /b 1)\r\n" +
+                (quits ? "if exist \"" + exe + "\" \"" + exe + "\" --quit\r\n" : "") +
+                // A running app holds on to its file and needs a moment to let go, so the copy tries for ten seconds
+                "set tries=0\r\n:copy\r\ncopy /y \"" + made + "\" \"" + exe + "\" >nul 2>nul\r\nif not errorlevel 1 goto copied\r\nset /a tries+=1\r\n" +
+                "if %tries% geq 10 (echo " + name + ".exe could not be replaced. Close " + name + ", then build again.& exit /b 1)\r\n" +
+                "ping -n 2 127.0.0.1 >nul\r\ngoto copy\r\n" +
+                // Through Explorer, because a build from the phone counts as running for as long as an app it started itself is open
+                ":copied\r\nexplorer \"" + exe + "\"\r\nexit /b 0";
         }
 
         // develop goes onto main. main keeps its own flags file, so a locked site stays locked.
@@ -2860,7 +2971,7 @@ namespace LaunchWick
         // Changes per repo, keyed by the repo's folder, for the dots in a suite's dropdowns
         Dictionary<string, Changes> repoChanges = new Dictionary<string, Changes>(StringComparer.OrdinalIgnoreCase);
         System.Windows.Forms.Timer dotTimer, watchTimer;
-        FileSystemWatcher watcher, repoWatcher, apkWatcher;
+        FileSystemWatcher watcher, csprojWatcher, repoWatcher, apkWatcher;
         DateTime lastDots = DateTime.MinValue;
         int headings;
 
@@ -2883,8 +2994,9 @@ namespace LaunchWick
         static readonly string[] filled = { "Publish", "Deploy" };
         static readonly string[] warning = { "Unveil", "Take Offline", "Discard" };
         static readonly int[] pad = { 16, 14, 14, 14 }; // left, top, right, bottom
-        // Folded size shared by the OpusGrade desktop apps: mark, name, unfold and close come to about 190, rounded up to 200
-        const int FoldedWidth = 200, FoldedHeight = 32;
+        // Folded size shared by the OpusGrade desktop apps: mark, name, a number, unfold and close.
+        // Folded, the X is as far from the side as from the top.
+        const int FoldedWidth = 200, FoldedHeight = 32, FoldedRight = 3;
 
         public MainPanel()
         {
@@ -2937,6 +3049,13 @@ namespace LaunchWick
                 watcher.Created += changed;
                 watcher.Deleted += changed;
                 watcher.Renamed += (s, e) => changed(s, e);
+
+                // So does a new .NET app. Unity rewrites its own .csproj files all the time, those do not count.
+                csprojWatcher = new FileSystemWatcher(Projects.Root, "*.csproj") { IncludeSubdirectories = true, NotifyFilter = NotifyFilters.FileName, EnableRaisingEvents = true };
+                FileSystemEventHandler app = (s, e) => { if (!Projects.IsGame(Path.GetDirectoryName(e.FullPath))) changed(s, e); };
+                csprojWatcher.Created += app;
+                csprojWatcher.Deleted += app;
+                csprojWatcher.Renamed += (s, e) => app(s, e);
 
                 // A folder that becomes a git repo, or stops being one, gets or loses Commit and Discard on its own
                 repoWatcher = new FileSystemWatcher(Projects.Root, ".git") { IncludeSubdirectories = true, NotifyFilter = NotifyFilters.DirectoryName | NotifyFilters.FileName, EnableRaisingEvents = true };
@@ -3040,11 +3159,14 @@ namespace LaunchWick
             settings.Visible = !state.Collapsed;
             // The name keeps 8 pixels from the reload button; folded there is none, and they would push the tab past its width
             title.Margin = Look.P(3, 5, state.Collapsed ? 0 : 8, 0);
-            header.MinimumSize = new Size(state.Collapsed ? Look.S(FoldedWidth - pad[0] - pad[2]) : 0, 0);
+            int right = state.Collapsed ? FoldedRight : pad[2];
+            header.MinimumSize = new Size(state.Collapsed ? Look.S(FoldedWidth - pad[0] - right) : 0, 0);
+            collapse.Width = Look.S(state.Collapsed ? 24 : 30);
+            collapse.Margin = close.Margin = state.Collapsed ? Padding.Empty : Look.P(1, 0, 1, 0);
             grid.Visible = !state.Collapsed;
             stack.PerformLayout();
             Size size = stack.PreferredSize;
-            int width = size.Width + Look.S(pad[0] + pad[2]);
+            int width = size.Width + Look.S(pad[0] + right);
             if (state.Collapsed)
             {
                 // Collapsed, the header sits centered in a tab as tall as a folded RibbonFeed
@@ -3526,14 +3648,18 @@ namespace LaunchWick
             {
                 if (a.Builtin == null)
                 {
-                    if (a.Verb == "Build") { Build(project, new List<string> { a.Path }); return; }
+                    if (a.Verb == "Build") { Build(project, new List<ActionItem> { a }); return; }
                     Process.Start(new ProcessStartInfo(a.Path) { WorkingDirectory = Path.GetDirectoryName(a.Path), UseShellExecute = true });
                     return;
                 }
                 switch (a.Builtin)
                 {
                     case "build-all":
-                        Build(project, a.Bats);
+                        Build(project, a.Builds);
+                        break;
+                    case "build-android":
+                    case "build-dotnet":
+                        Build(project, new List<ActionItem> { a });
                         break;
                     case "commit":
                     {
@@ -3562,6 +3688,14 @@ namespace LaunchWick
                     {
                         int port = Sites.Shown(project);
                         Scripts.Open(project, Scripts.RunSite(a.Repo, port) + " --open");
+                        break;
+                    }
+                    case "run-app":
+                    {
+                        // Looked up now, because a build may have made the exe since the row was drawn
+                        string app = Projects.AppToRun(a.Repo);
+                        if (app == null) { UI.Say(this, a.Label + " has nothing to run yet. Build it first."); return; }
+                        Process.Start(new ProcessStartInfo(app) { WorkingDirectory = a.Repo, UseShellExecute = true });
                         break;
                     }
                     case "install":
@@ -3617,9 +3751,9 @@ namespace LaunchWick
         }
 
         // Builds run without a console window, one after another; only a failed one shows what it said, and the rest still run
-        void Build(string project, List<string> bats)
+        void Build(string project, List<ActionItem> builds)
         {
-            string bat = bats[0], name = Path.GetFileNameWithoutExtension(bat);
+            string bat = Scripts.BuildFile(builds[0]), name = "Build " + builds[0].Label;
             string log = Scripts.TempFile("");
             ProcessStartInfo info = new ProcessStartInfo("cmd.exe", "/c \"\"" + bat + "\" <nul >\"" + log + "\" 2>&1\"") { WorkingDirectory = Path.GetDirectoryName(bat), UseShellExecute = false, CreateNoWindow = true };
             Process p = Process.Start(info);
@@ -3629,10 +3763,10 @@ namespace LaunchWick
                 p.Dispose();
                 if (IsDisposed) return;
                 // Before the message, which waits for a click
-                if (bats.Count > 1)
+                if (builds.Count > 1)
                 {
-                    try { Build(project, bats.Skip(1).ToList()); }
-                    catch (Exception e) { UI.Say(this, Path.GetFileNameWithoutExtension(bats[1]) + " did not start: " + e.Message); }
+                    try { Build(project, builds.Skip(1).ToList()); }
+                    catch (Exception e) { UI.Say(this, "Build " + builds[1].Label + " did not start: " + e.Message); }
                 }
                 if (t.Result == 0) return;
                 string said = "";
@@ -3644,7 +3778,7 @@ namespace LaunchWick
                 // The bat's own "Press any key" has no window to press it in
                 said = Regex.Replace(said, "\\n[^\\n]*\\. \\. \\.\\s*$", "").Trim();
                 if (said.Length > 900) said = "..." + said.Substring(said.Length - 900);
-                UI.Say(this, (name == "Build" ? "Build " + project : name) + " failed.\n\n" + said);
+                UI.Say(this, name + " failed.\n\n" + said);
             }, TaskScheduler.FromCurrentSynchronizationContext());
         }
 
@@ -4211,7 +4345,7 @@ namespace LaunchWick
         const int ApkPart = 524288;
 
         // The actions a phone can run; opening editors and running dev servers need the PC
-        static readonly string[] builtins = { "commit", "commit-all", "discard", "discard-all", "build-all", "publish", "unveil", "deploy", "link", "run", "run-worker", "install" };
+        static readonly string[] builtins = { "commit", "commit-all", "discard", "discard-all", "build-all", "build-android", "build-dotnet", "publish", "unveil", "deploy", "link", "run", "run-worker", "install" };
         static readonly string[] batVerbs = { "Publish", "Deploy", "Commit", "Build", "Unveil" };
 
 
@@ -4629,17 +4763,19 @@ namespace LaunchWick
                 }
                 case "build-all":
                 {
-                    // Each bat gets its own cmd, so its variables and exit do not reach the next one
+                    // Each build gets its own cmd, so its variables and exit do not reach the next one
                     StringBuilder b = new StringBuilder("set \"FAILED=\"\r\n");
-                    foreach (string bat in a.Bats)
+                    foreach (ActionItem build in a.Builds)
                     {
-                        string file = bat.Replace("%", "%%"), name = Path.GetFileNameWithoutExtension(file);
+                        string file = Scripts.BuildFile(build).Replace("%", "%%"), name = ("Build " + build.Label).Replace("%", "%%");
                         b.Append("cd /d \"" + Path.GetDirectoryName(file) + "\"\r\necho.\r\necho \"" + name + "\"\r\n");
                         b.Append("cmd /c \"\"" + file + "\"\"\r\nif errorlevel 1 set \"FAILED=%FAILED% [" + name + "]\"\r\n");
                     }
-                    b.Append("echo.\r\nif defined FAILED echo Failed:%FAILED%\r\nif defined FAILED exit /b 1\r\necho All " + a.Bats.Count + " builds are done.");
+                    b.Append("echo.\r\nif defined FAILED echo Failed:%FAILED%\r\nif defined FAILED exit /b 1\r\necho All " + a.Builds.Count + " builds are done.");
                     return b.ToString();
                 }
+                case "build-android":
+                case "build-dotnet": return "call \"" + Scripts.BuildFile(a).Replace("%", "%%") + "\"";
                 case "publish": return Scripts.Publish(a.Repo);
                 case "unveil": return Scripts.Unveil(a.Repo);
                 case "deploy": return "cd /d \"" + a.Repo + "\"\r\ncall npx wrangler@latest deploy";
@@ -5879,7 +6015,7 @@ function busy(a){return a.changes&&(a.changes.files>0||a.changes.ahead>0)}
 function note(a){if(!a.changes)return'';const c=a.changes,t=[];if(c.files)t.push(c.files+(c.files==1?' file changed':' files changed'));if(c.ahead)t.push(c.ahead+' to push');return t.length?t.join(', '):'Nothing to commit'}
 function actionsOf(p,v){for(const g of DATA.groups)for(const x of g.projects)if(x.name===p)return x.actions.filter(a=>a.verb===v);return[]}
 // Every sheet folds away with the panel's fold button
-function sheet(html){$('#box').innerHTML='<button class=""fold"" aria-label=""Close"" onclick=""hide();if(DATA)load()""><svg viewBox=""0 0 24 24"" fill=""none"" stroke=""currentColor"" stroke-width=""2.2"" stroke-linecap=""round"" stroke-linejoin=""round""><path d=""M5 15l7-7 7 7""/></svg></button>'+html;$('#sheet').classList.add('on')}
+function sheet(html){$('#box').innerHTML='<button class=""fold"" aria-label=""Close"" onclick=""hide();if(DATA)load()""><svg viewBox=""0 0 24 24"" fill=""none"" stroke=""currentColor"" stroke-width=""2.2"" stroke-linecap=""round"" stroke-linejoin=""round""><path d=""M5 9l7 7 7-7""/></svg></button>'+html;$('#sheet').classList.add('on')}
 function hide(){$('#sheet').classList.remove('on')}
 $('#sheet').addEventListener('click',e=>{if(e.target.id==='sheet')hide()});
 function grow(t){t.style.height='auto';t.style.height=t.scrollHeight+'px'}
