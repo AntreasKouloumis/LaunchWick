@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.20
+
+- **Build** shows for every Unity game. A game without a build method of its own gets one from LaunchWick, which is in the project only while Unity runs. Before, such a game had no Build button.
+- A Unity game that is open in Unity says so at once.
+
 ## 0.3.19
 
 - **Build** no longer needs a bat for Unity games. A game whose code has a build method for Android gets it, on the panel and the phone. A `Build APK` bat no longer shows there.

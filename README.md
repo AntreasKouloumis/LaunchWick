@@ -22,7 +22,7 @@ Point LaunchWick at the folder that holds your projects. Every folder inside it 
 |---|---|---|
 | Suites | a folder with two or more git repos | Open, Run, Build, Commit and Discard for each repo, or all of them at once |
 | Websites | a git repo with a Cloudflare `wrangler` config | Open link, Run, Commit, Discard, Publish, Access, Unveil |
-| Games | a Unity or Unreal project | Open in its engine, Build for Unity games on Android, Commit, Discard |
+| Games | a Unity or Unreal project | Open in its engine, Build for Unity games, Commit, Discard |
 | Apps | an Android, .NET, iOS, Flutter or React Native project | Open in Android Studio, Run, Build, Commit, Discard |
 | Web apps | a Cloudflare worker that is not a git repo | Open link, Run, Deploy |
 | Other | any other git repo | Commit, Discard, and Run when it has a dev script |
@@ -57,9 +57,11 @@ To keep `Controls` out of a repo without touching its `.gitignore`, add `Control
 
 ### Unity games
 
-A Unity game gets **Build** when its own code can build the APK. LaunchWick looks for a script in an `Editor` folder that calls `BuildPipeline.BuildPlayer` for `BuildTarget.Android`, with a static method without parameters named `Apk`, `BuildApk`, `Android`, `BuildAndroid` or `BuildFromControls`. The method should throw or exit with 1 when the build fails.
+Every Unity game gets **Build**, which makes an APK. It needs no script: LaunchWick builds the scenes that are ticked in the scene list, with the player settings of the project, and names the APK after the folder and the version. For that it puts `Assets/LaunchWickBuild` in the project while Unity runs, and removes it afterwards. A project without any scene has no Build button.
 
-LaunchWick runs it without a window, in the Unity version the project asks for, and then shows the newest APK in `Builds`. The project has to be closed in Unity. A failed build shows the reason, and the full log is `Logs/build.log` in the project.
+A game can also bring its own build method, and then LaunchWick uses that one. It looks for a script in an `Editor` folder that calls `BuildPipeline.BuildPlayer` for `BuildTarget.Android`, with a static method without parameters named `Apk`, `BuildApk`, `Android`, `BuildAndroid` or `BuildFromControls`. The method should throw or exit with 1 when the build fails.
+
+Unity runs without a window, in the version the project asks for, and then shows the newest APK in `Builds`. The project has to be closed in Unity. A failed build shows the reason, and the full log is `Logs/build.log` in the project.
 
 ### Several builds
 

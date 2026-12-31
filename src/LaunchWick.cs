@@ -872,7 +872,7 @@ namespace LaunchWick
 
     static class Brand
     {
-        public const string Version = "0.3.19";
+        public const string Version = "0.3.20";
         public const string Author = "Antreas Kouloumis";
         public const string Site = "https://www.antreaskouloumis.com";
 
@@ -1312,7 +1312,7 @@ namespace LaunchWick
         {
             { "Suites", "A folder of several repos: open, commit and discard each one, or all at once." },
             { "Websites", "A site with a worker: open its link, run, commit, discard, publish, set access and unveil." },
-            { "Games", "A Unity or Unreal project: open it in its engine, commit and discard. A Unity game with an Android build builds too." },
+            { "Games", "A Unity or Unreal project: open it in its engine, commit and discard. A Unity game builds its APK too." },
             { "Apps", "An Android, .NET, iOS, Flutter or React Native app: open it in Android Studio, run, build, commit and discard." },
             { "Web apps", "A Cloudflare worker: open its link, run and deploy." },
             { "Other", "Any git repo: commit and discard once it is linked to GitHub, and run if it has a dev script." },
@@ -1477,8 +1477,8 @@ namespace LaunchWick
                 if (type == "Flutter") list.Add(new ActionItem { Verb = "Run", Label = project, Builtin = "flutter", Repo = folder });
                 else if (type == "React Native" && HasScript(folder, "start") && !HasDevScript(folder)) list.Add(new ActionItem { Verb = "Run", Label = project, Builtin = "npm-start", Repo = folder });
             }
-            // A Unity game builds with the build method in its own code
-            List<string> unity = Games(folder).Where(g => UnityBuild(g) != null).ToList();
+            // Every Unity game builds, with the build method in its own code or with the one LaunchWick brings
+            List<string> unity = Games(folder).Where(g => UnityVersion(g) != null && (UnityBuild(g) != null || HasScene(g))).ToList();
             foreach (string g in unity) list.Add(new ActionItem { Verb = "Build", Label = System.IO.Path.GetFileName(g) + " APK", Builtin = "build-unity", Repo = g });
             // Android and .NET apps build without a bat, here or in the repos of a suite
             foreach (string app in new[] { folder }.Concat(repos).Distinct(StringComparer.OrdinalIgnoreCase))
@@ -1674,14 +1674,30 @@ namespace LaunchWick
             return null;
         }
 
+        // A Unity project without a single scene is a package or a test project, so there is no game to build
+        static bool HasScene(string game)
+        {
+            try
+            {
+                string list = System.IO.Path.Combine(game, "ProjectSettings", "EditorBuildSettings.asset"), assets = System.IO.Path.Combine(game, "Assets");
+                if (File.Exists(list) && Regex.IsMatch(File.ReadAllText(list), "(?m)^\\s+path: *\\S+\\.unity")) return true;
+                return new[] { assets }.Concat(Folders(assets, 4)).Any(d => Directory.Exists(d) && Directory.EnumerateFiles(d, "*.unity").Any());
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return false;
+        }
+
+        static IEnumerable<string> EditorFolders(string folder, int levels) { return Folders(folder, levels).Where(d => System.IO.Path.GetFileName(d) == "Editor"); }
+
         // Only a few levels deep, because the assets of a game can be thousands of folders
-        static IEnumerable<string> EditorFolders(string folder, int levels)
+        static IEnumerable<string> Folders(string folder, int levels)
         {
             if (!Directory.Exists(folder)) yield break;
             foreach (string d in Directory.GetDirectories(folder).OrderBy(n => n))
             {
-                if (System.IO.Path.GetFileName(d) == "Editor") yield return d;
-                if (levels > 1) foreach (string deeper in EditorFolders(d, levels - 1)) yield return deeper;
+                yield return d;
+                if (levels > 1) foreach (string deeper in Folders(d, levels - 1)) yield return deeper;
             }
         }
 
@@ -1915,7 +1931,43 @@ namespace LaunchWick
                 "explorer /select,\"" + apk + "\"\r\nexit /b 0";
         }
 
-        // Runs the game's own build method in the Unity version it asks for, without a window, and shows the APK.
+        // Builds the APK of a Unity game that has no build method of its own. It uses the settings and the scene list of the game.
+        const string UnityScript = @"using System; using System.IO; using System.Linq; using UnityEditor; using UnityEditor.Build.Reporting; using UnityEngine;
+public static class LaunchWickBuild
+{
+    public static void Apk()
+    {
+        string[] scenes = EditorBuildSettings.scenes.Where(s => s.enabled && File.Exists(s.path)).Select(s => s.path).ToArray();
+        if (scenes.Length == 0) { Stop(""No scene is ticked in the scene list. In Unity, open File > Build Profiles > Scene List and tick the scenes of the game.""); return; }
+        bool bundle = EditorUserBuildSettings.buildAppBundle, export = EditorUserBuildSettings.exportAsGoogleAndroidProject;
+        BuildReport report;
+        try
+        {
+            EditorUserBuildSettings.buildAppBundle = false;
+            EditorUserBuildSettings.exportAsGoogleAndroidProject = false;
+            Directory.CreateDirectory(""Builds"");
+            string apk = ""Builds/"" + Path.GetFileName(Directory.GetCurrentDirectory()) + ""-"" + PlayerSettings.bundleVersion + "".apk"";
+            report = BuildPipeline.BuildPlayer(new BuildPlayerOptions { scenes = scenes, locationPathName = apk, target = BuildTarget.Android, targetGroup = BuildTargetGroup.Android });
+        }
+        finally
+        {
+            EditorUserBuildSettings.buildAppBundle = bundle;
+            EditorUserBuildSettings.exportAsGoogleAndroidProject = export;
+        }
+        if (report.summary.result == BuildResult.Succeeded) { EditorApplication.Exit(0); return; }
+        string first = report.steps.SelectMany(s => s.messages).Where(m => m.type == LogType.Error || m.type == LogType.Exception).Select(m => m.content).FirstOrDefault();
+        Stop(first ?? ""Unity gave no reason."");
+    }
+
+    static void Stop(string reason)
+    {
+        Debug.Log(""LaunchWick stopped: "" + reason.Trim().Split('\n')[0].Trim());
+        EditorApplication.Exit(1);
+    }
+}
+";
+
+        // Runs the build method of the game, or else LaunchWick's own, in the Unity version the game asks for, without a window, and shows the APK.
         // Unity ends with the same exit code for every problem, so the reason comes from its log and from what it prints.
         // That the project is open already is only printed.
         static string BuildUnity(string game)
@@ -1923,21 +1975,34 @@ namespace LaunchWick
             string version = Projects.UnityVersion(game), method = Projects.UnityBuild(game), editor = UnityEditors.Find(version);
             // A project that no editor has opened yet has nothing to convert, so a newer Unity can build it
             if (editor == null && !File.Exists(Path.Combine(game, "ProjectSettings", "ProjectSettings.asset"))) editor = UnityEditors.Newer(version);
-            if (method == null) return "echo The build method of this game was not found.\r\nexit /b 1";
             if (editor == null) return "echo Unity " + version + " is not installed. Add it in Unity Hub, with Android Build Support.\r\nexit /b 1";
             string used = Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(editor)));
             if (!UnityEditors.HasAndroid(editor)) return "echo Unity " + used + " has no Android Build Support. In Unity Hub, open Installs, click the gear of this version, then Add modules.\r\nexit /b 1";
             string folder = game.Replace("%", "%%"), log = "\"" + folder + "\\Logs\\build.log\"", said = "\"" + folder + "\\Logs\\build-output.txt\"";
+            // LaunchWick's own build method is in the game only while Unity runs
+            string bring = "", take = "";
+            if (method == null)
+            {
+                method = "LaunchWickBuild.Apk";
+                string script = Path.Combine(dir, "LaunchWickBuild-" + DateTime.Now.Ticks + ".cs").Replace("%", "%%");
+                File.WriteAllText(script.Replace("%%", "%"), UnityScript, new UTF8Encoding(false));
+                bring = "md Assets\\LaunchWickBuild\\Editor 2>nul\r\ncopy /y \"" + script + "\" Assets\\LaunchWickBuild\\Editor\\LaunchWickBuild.cs >nul || exit /b 1\r\n";
+                take = "rd /s /q Assets\\LaunchWickBuild 2>nul\r\ndel /q Assets\\LaunchWickBuild.meta 2>nul\r\n";
+            }
+            const string open = "(echo This project is open in Unity. Close it, then build again.& exit /b 1)\r\n";
             return "cd /d \"" + folder + "\" || exit /b 1\r\n" +
+                // Unity keeps this file locked while the project is open, and leaves it behind unlocked after a crash
+                "if exist Temp\\UnityLockfile (2>nul (>>Temp\\UnityLockfile (call )) || " + open.Replace("\r\n", "") + ")\r\n" +
                 // An old log would give an old reason
                 "if not exist Logs md Logs\r\nif exist " + log + " del /q " + log + "\r\n" +
                 "echo Building with Unity " + used + ". The first build is the slowest.\r\n" +
-                "\"" + editor.Replace("%", "%%") + "\" -batchmode -quit -projectPath \"" + folder + "\" -buildTarget Android -executeMethod " + method + " -logFile " + log + " >" + said + " 2>&1\r\n" +
+                bring + "\"" + editor.Replace("%", "%%") + "\" -batchmode -quit -projectPath \"" + folder + "\" -buildTarget Android -executeMethod " + method + " -logFile " + log + " >" + said + " 2>&1\r\n" +
                 // A crash gives a number below zero, which "if errorlevel 1" would take for a success
-                "if %errorlevel% equ 0 goto built\r\n" +
+                "set \"CODE=%errorlevel%\"\r\n" + take + "if %CODE% equ 0 goto built\r\n" +
                 "for /f \"usebackq delims=\" %%e in (`findstr /c:\"): error \" " + log + " 2^>nul`) do (echo The code does not compile. The first error:& echo %%e& exit /b 1)\r\n" +
-                "findstr /c:\"another Unity instance\" /c:\"Multiple Unity instances\" " + said + " " + log + " >nul 2>nul && (echo This project is open in Unity. Close it, then build again.& exit /b 1)\r\n" +
+                "findstr /c:\"another Unity instance\" /c:\"Multiple Unity instances\" " + said + " " + log + " >nul 2>nul && " + open +
                 "findstr /c:\"No valid Unity Editor license\" " + said + " " + log + " >nul 2>nul && (echo Unity has no license. Sign in to Unity Hub, then build again.& exit /b 1)\r\n" +
+                "for /f \"usebackq tokens=2* delims=: \" %%e in (`findstr /b /c:\"LaunchWick stopped: \" " + log + " 2^>nul`) do (echo %%f& exit /b 1)\r\n" +
                 "type " + said + " 2>nul\r\necho Unity stopped the build. The reason is in " + log + "\r\nexit /b 1\r\n" +
                 ":built\r\nfor /f \"delims=\" %%a in ('dir /b /a-d /o-d Builds\\*.apk 2^>nul') do (explorer /select,\"" + folder + "\\Builds\\%%a\"& exit /b 0)\r\nexit /b 0";
         }
