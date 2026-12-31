@@ -22,12 +22,12 @@ Point LaunchWick at the folder that holds your projects. Every folder inside it 
 |---|---|---|
 | Suites | a folder with two or more git repos | Open, Run, Build, Commit and Discard for each repo, or all of them at once |
 | Websites | a git repo with a Cloudflare `wrangler` config | Open link, Run, Commit, Discard, Publish, Access, Unveil |
-| Games | a Unity or Unreal project | Open in its engine, Commit, Discard |
+| Games | a Unity or Unreal project | Open in its engine, Build for Unity games on Android, Commit, Discard |
 | Apps | an Android, .NET, iOS, Flutter or React Native project | Open in Android Studio, Run, Build, Commit, Discard |
 | Web apps | a Cloudflare worker that is not a git repo | Open link, Run, Deploy |
 | Other | any other git repo | Commit, Discard, and Run when it has a dev script |
 
-A button only shows when the folder supports it. Run needs a built exe or an `index.html` for an app, a `dev` script in `package.json` for a site, or a `wrangler` config for a web app; Publish needs `develop` and `main` branches.
+A button only shows when the folder supports it. Run needs a built exe or an `index.html` for an app, a `dev` script in `package.json` for a site, or a `wrangler` config for a web app; Publish needs `develop` and `main` branches. Commit, Discard and Publish need a repo with an `origin`, such as one on GitHub.
 
 ## Buttons
 
@@ -39,21 +39,31 @@ A button only shows when the folder supports it. Run needs a built exe or an `in
 | Commit | Asks for a message, then commits everything and pushes, in a console you can watch. Leave the message empty to push only. |
 | Discard | Lists every uncommitted change, then puts the repo back to its last commit. New files are only deleted when you tick the box. |
 | Run | Apps, on their own or in a suite: starts the exe that a build put in the app's folder, or opens its `index.html` while there is none. Sites: `npm install`, then `npm run dev`. A web app without a `dev` script runs with `wrangler dev` on this PC only, without its access code. |
-| Build | Android: runs the unit tests and the release build with Android Studio's Java and SDK, then puts the APK in the app's folder. .NET: publishes one exe with the .NET SDK, puts it in the app's folder and starts it. A running app is closed first if it knows `--quit`. LaunchWick looks for the project in the app's folder, in `android` and in `windows`, and in each repo of a suite. |
+| Build | Android: runs the unit tests and the release build with Android Studio's Java and SDK, then puts the APK in the app's folder. .NET: publishes one exe with the .NET SDK, puts it in the app's folder and starts it. A running app is closed first if it knows `--quit`. LaunchWick looks for the project in the app's folder, in `android` and in `windows`, and in each repo of a suite. Unity: see [Unity games](#unity-games). |
 | Publish | Merges `develop` into `main` and pushes. `main` keeps its own `src/data/flags.ts`, so a locked site stays locked. |
 | Access | Sets who can see a site: visitors need a code, everyone gets in, or no one does. Saved as the worker's `UNLOCK_CODE` secret with wrangler, live at once. |
 | Unveil | Merges `develop` into `main` and sets `unveiled = true` in `src/data/flags.ts`, after you confirm. |
 | Deploy | `wrangler deploy`. |
 
-The dot before each name turns amber when a repo has uncommitted files or unpushed commits. Hover it for the counts.
+The dot before each name turns amber when a repo has uncommitted files or unpushed commits. Hover it for the counts. A repo without an `origin` does not count.
+
+Windows also shows a notification when a project gets changes to push: once per project, and again only after it was clean in between. Turn it off in **Settings > General**.
 
 ## Your own buttons
 
 Put a bat in a `Controls` folder inside a project and it becomes a button. Its name decides the icon: `Run`, `Build`, `Commit`, `Publish`, `Deploy`, `Take Offline` or any other name. Where a bat does the same job as a built-in button, the built-in one shows. A `Build` bat for anything else, like `Build Docs.bat`, stays in the Build menu. LaunchWick picks up new bats and newly built Android apps while it runs.
 
-With two or more builds, the Build menu also has **All builds**, which runs them one after another. A failed one does not stop the rest.
-
 To keep `Controls` out of a repo without touching its `.gitignore`, add `Controls/` to `.git/info/exclude`.
+
+### Unity games
+
+A Unity game gets **Build** when its own code can build the APK. LaunchWick looks for a script in an `Editor` folder that calls `BuildPipeline.BuildPlayer` for `BuildTarget.Android`, with a static method without parameters named `Apk`, `BuildApk`, `Android`, `BuildAndroid` or `BuildFromControls`. The method should throw or exit with 1 when the build fails.
+
+LaunchWick runs it without a window, in the Unity version the project asks for, and then shows the newest APK in `Builds`. The project has to be closed in Unity. A failed build shows the reason, and the full log is `Logs/build.log` in the project.
+
+### Several builds
+
+With two or more builds, the Build menu also has **All builds**, which runs them one after another. A failed one does not stop the rest.
 
 ## The website setup
 
@@ -61,7 +71,7 @@ Publish, Access and Unveil follow one setup: work happens on `develop`, the live
 
 ## Install on Android
 
-A project with an `.apk` gets an **Install** button. It puts the newest APK on the phone or headset that is plugged in. LaunchWick looks in the project folder, in `Builds`, and where Android Studio, Flutter and React Native put theirs. It needs adb, which comes with Android Studio, and USB debugging turned on in the device's developer options.
+An Android app, a Unity game with an Android app id, or any other project with an `.apk` gets an **Install** button. Before the first build it says that there is nothing to install yet. It puts the newest APK on the phone or headset that is plugged in. LaunchWick looks in the project folder, in `Builds`, and where Android Studio, Flutter and React Native put theirs. It needs adb, which comes with Android Studio, and USB debugging turned on in the device's developer options.
 
 **Install** in the phone app needs no cable and no adb: the newest APK travels through the relay and is installed on that phone.
 

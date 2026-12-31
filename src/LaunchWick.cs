@@ -872,7 +872,7 @@ namespace LaunchWick
 
     static class Brand
     {
-        public const string Version = "0.3.18";
+        public const string Version = "0.3.19";
         public const string Author = "Antreas Kouloumis";
         public const string Site = "https://www.antreaskouloumis.com";
 
@@ -1196,6 +1196,9 @@ namespace LaunchWick
         // The phones paired with the LaunchWick app, and the relay new ones will use
         public List<Phone> Phones = new List<Phone>();
         public string RelayHost = "";
+        // Notifications on this PC, and the projects they already told about
+        public bool Notices = true;
+        public List<string> Told = new List<string>();
 
         public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LaunchWick");
         static readonly string file = Path.Combine(Dir, "state.json");
@@ -1235,6 +1238,8 @@ namespace LaunchWick
                 if (d.TryGetValue("phones", out v) && v is object[])
                     foreach (Dictionary<string, object> p in ((object[])v).OfType<Dictionary<string, object>>())
                         s.Phones.Add(new Phone { Name = Convert.ToString(p["name"]), Key = Convert.ToString(p["key"]), Host = Convert.ToString(p["host"]) });
+                if (d.TryGetValue("notices", out v) && v is bool) s.Notices = (bool)v;
+                s.Told = Strings(d, "told") ?? s.Told;
                 List<string> cats = Strings(d, "categories");
                 s.Categories = Kinds.Order(cats);
                 object version;
@@ -1275,6 +1280,8 @@ namespace LaunchWick
                 d["remoteAud"] = RemoteAud;
                 d["remoteUrl"] = RemoteUrl;
                 d["relayHost"] = RelayHost;
+                d["notices"] = Notices;
+                d["told"] = Told;
                 d["phones"] = Phones.Select(p => new Dictionary<string, object> { { "name", p.Name }, { "key", p.Key }, { "host", p.Host } }).ToList();
                 File.WriteAllText(file, new JavaScriptSerializer().Serialize(d));
             }
@@ -1305,10 +1312,10 @@ namespace LaunchWick
         {
             { "Suites", "A folder of several repos: open, commit and discard each one, or all at once." },
             { "Websites", "A site with a worker: open its link, run, commit, discard, publish, set access and unveil." },
-            { "Games", "A Unity or Unreal project: open it in its engine, commit and discard." },
+            { "Games", "A Unity or Unreal project: open it in its engine, commit and discard. A Unity game with an Android build builds too." },
             { "Apps", "An Android, .NET, iOS, Flutter or React Native app: open it in Android Studio, run, build, commit and discard." },
             { "Web apps", "A Cloudflare worker: open its link, run and deploy." },
-            { "Other", "Any git repo: commit and discard, and run if it has a dev script." },
+            { "Other", "Any git repo: commit and discard once it is linked to GitHub, and run if it has a dev script." },
         };
 
         public static string Describe(string kind) { string t; return about.TryGetValue(kind, out t) ? t : ""; }
@@ -1367,6 +1374,19 @@ namespace LaunchWick
 
         public static bool IsRepo(string folder) { return Directory.Exists(System.IO.Path.Combine(folder, ".git")) || File.Exists(System.IO.Path.Combine(folder, ".git")); }
 
+        // A repo with an origin to push to. Before that, Commit could not push and Discard could throw away the only copy.
+        public static bool IsLinked(string repo)
+        {
+            string config = System.IO.Path.Combine(repo, ".git", "config");
+            try { if (File.Exists(config)) return Regex.IsMatch(File.ReadAllText(config), "(?m)^\\s*\\[remote \"origin\"\\]"); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            // A worktree or submodule keeps its config elsewhere, and git can be writing this one right now
+            return Git(repo, "remote get-url origin") != null;
+        }
+
+        public static List<string> LinkedRepos(string folder) { return Repos(folder).Where(IsLinked).ToList(); }
+
         public static int VerbRank(string verb)
         {
             for (int i = 0; i < verbOrder.Length; i++) if (verb.StartsWith(verbOrder[i])) return i;
@@ -1411,26 +1431,31 @@ namespace LaunchWick
             List<ActionItem> list = new List<ActionItem>();
             kind = kind ?? Kinds.Detect(folder) ?? "Other";
             bool repo = IsRepo(folder);
-            List<string> repos = Repos(folder);
+            List<string> repos = Repos(folder), linked = repos.Where(IsLinked).ToList();
             string worker = WorkerName(folder);
 
             foreach (string g in Games(folder))
                 list.Add(new ActionItem { Verb = "Open", Label = System.IO.Path.GetFileName(g) + " (" + Engine(g) + ")", Builtin = "open", Repo = g });
-            foreach (string apk in Android.Newest(folder))
+            List<string> apks = Android.Newest(folder);
+            foreach (string apk in apks)
                 list.Add(new ActionItem { Verb = "Install", Label = System.IO.Path.GetFileNameWithoutExtension(apk), Builtin = "install", Repo = apk });
+            // An Android app or game has Install before its first build too, and then says that it needs one
+            foreach (string app in Games(folder).Where(IsAndroidGame).Concat(new[] { folder }.Concat(repos).Where(a => AndroidBuild(a) != null)).Distinct(StringComparer.OrdinalIgnoreCase))
+                if (!apks.Any(apk => apk.StartsWith(app + "\\", StringComparison.OrdinalIgnoreCase)))
+                    list.Add(new ActionItem { Verb = "Install", Label = System.IO.Path.GetFileName(app), Builtin = "install", Repo = app });
             if (HasDevScript(folder)) list.Add(new ActionItem { Verb = "Run", Label = project, Builtin = "run", Repo = folder });
-            foreach (string r in repos)
+            foreach (string r in linked)
             {
                 string label = repo ? project : System.IO.Path.GetFileName(r);
                 list.Add(new ActionItem { Verb = "Commit", Label = label, Builtin = "commit", Repo = r });
                 list.Add(new ActionItem { Verb = "Discard", Label = label, Builtin = "discard", Repo = r });
             }
-            if (repos.Count > 1)
+            if (linked.Count > 1)
             {
                 list.Add(new ActionItem { Verb = "Commit", Label = "All repos with changes", Builtin = "commit-all", Repo = folder });
                 list.Add(new ActionItem { Verb = "Discard", Label = "All repos with changes", Builtin = "discard-all", Repo = folder });
             }
-            if (kind == "Websites" && repo)
+            if (kind == "Websites" && repo && linked.Count > 0)
             {
                 bool branches = Git(folder, "rev-parse --verify --quiet refs/heads/develop") != null && Git(folder, "rev-parse --verify --quiet refs/heads/main") != null;
                 if (branches) list.Add(new ActionItem { Verb = "Publish", Label = project, Builtin = "publish", Repo = folder });
@@ -1452,6 +1477,9 @@ namespace LaunchWick
                 if (type == "Flutter") list.Add(new ActionItem { Verb = "Run", Label = project, Builtin = "flutter", Repo = folder });
                 else if (type == "React Native" && HasScript(folder, "start") && !HasDevScript(folder)) list.Add(new ActionItem { Verb = "Run", Label = project, Builtin = "npm-start", Repo = folder });
             }
+            // A Unity game builds with the build method in its own code
+            List<string> unity = Games(folder).Where(g => UnityBuild(g) != null).ToList();
+            foreach (string g in unity) list.Add(new ActionItem { Verb = "Build", Label = System.IO.Path.GetFileName(g) + " APK", Builtin = "build-unity", Repo = g });
             // Android and .NET apps build without a bat, here or in the repos of a suite
             foreach (string app in new[] { folder }.Concat(repos).Distinct(StringComparer.OrdinalIgnoreCase))
             {
@@ -1475,6 +1503,9 @@ namespace LaunchWick
             // A project can have more builds than the built-in ones, so there only the bats for the same app make way
             Func<ActionItem, string> built = a => a.Label.Replace(" ", "").ToLowerInvariant();
             HashSet<string> builtApps = new HashSet<string>(list.Where(a => a.Verb == "Build").Select(built));
+            // "Build APK" and "Build <game>" are the same job as the build of that game
+            foreach (string g in unity) builtApps.Add(System.IO.Path.GetFileName(g).Replace(" ", "").ToLowerInvariant());
+            if (unity.Contains(folder)) builtApps.Add("apk");
             list.AddRange(bats.Where(b => !builtIn.Contains(b.Verb) && !(b.Verb == "Build" && builtApps.Contains(built(b)))));
 
             // Several builds can run in one go, unless a "Build All" bat of your own does that.
@@ -1609,6 +1640,51 @@ namespace LaunchWick
 
         public static bool IsGame(string folder) { return UnityVersion(folder) != null || Uproject(folder) != null; }
 
+        // A Unity game with an Android app id of its own. The id of a Unity template means nobody has set it up for Android.
+        public static bool IsAndroidGame(string game)
+        {
+            string p = System.IO.Path.Combine(game, "ProjectSettings", "ProjectSettings.asset");
+            if (UnityVersion(game) == null || !File.Exists(p)) return false;
+            Match m = Regex.Match(File.ReadAllText(p), "(?m)^  applicationIdentifier:[ \\t]*\\r?\\n(?:    .*\\n)*?    Android: *(\\S+)");
+            return m.Success && m.Groups[1].Value.IndexOf("unity.template", StringComparison.OrdinalIgnoreCase) < 0;
+        }
+
+        // The static method in a Unity game that builds its APK, as "Namespace.Class.Method", or null.
+        // It is found by its name, in a script in an Editor folder that builds a player for Android.
+        public static string UnityBuild(string game)
+        {
+            if (UnityVersion(game) == null) return null;
+            try
+            {
+                foreach (string dir in EditorFolders(System.IO.Path.Combine(game, "Assets"), 4))
+                    foreach (string f in Directory.GetFiles(dir, "*.cs").OrderBy(n => n))
+                    {
+                        string code = File.ReadAllText(f);
+                        if (!code.Contains("BuildPipeline.BuildPlayer") || !code.Contains("BuildTarget.Android")) continue;
+                        Match method = Regex.Match(code, "\\bstatic\\s+void\\s+(Apk|BuildApk|Android|BuildAndroid|BuildFromControls)\\s*\\(\\s*\\)", RegexOptions.IgnoreCase);
+                        if (!method.Success) continue;
+                        Match type = Regex.Matches(code.Substring(0, method.Index), "(?m)^\\s*(?:(?:public|internal|static|sealed|partial)\\s+)*class\\s+(\\w+)").Cast<Match>().LastOrDefault();
+                        if (type == null) continue;
+                        Match space = Regex.Match(code, "(?m)^\\s*namespace\\s+([\\w.]+)");
+                        return (space.Success ? space.Groups[1].Value + "." : "") + type.Groups[1].Value + "." + method.Groups[1].Value;
+                    }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return null;
+        }
+
+        // Only a few levels deep, because the assets of a game can be thousands of folders
+        static IEnumerable<string> EditorFolders(string folder, int levels)
+        {
+            if (!Directory.Exists(folder)) yield break;
+            foreach (string d in Directory.GetDirectories(folder).OrderBy(n => n))
+            {
+                if (System.IO.Path.GetFileName(d) == "Editor") yield return d;
+                if (levels > 1) foreach (string deeper in EditorFolders(d, levels - 1)) yield return deeper;
+            }
+        }
+
         public static string UnityVersion(string folder)
         {
             string p = System.IO.Path.Combine(folder, "ProjectSettings", "ProjectVersion.txt");
@@ -1717,7 +1793,7 @@ namespace LaunchWick
         public static Changes ChangesFor(string project)
         {
             Changes c = new Changes();
-            foreach (string r in Repos(System.IO.Path.Combine(Root, project)))
+            foreach (string r in LinkedRepos(System.IO.Path.Combine(Root, project)))
             {
                 Changes one = RepoChanges(r);
                 c.IsRepo = true;
@@ -1818,7 +1894,7 @@ namespace LaunchWick
             if (a.Builtin == null) return a.Path;
             Directory.CreateDirectory(dir);
             string path = Path.Combine(dir, "Build-" + Regex.Replace(a.Label, "[^A-Za-z0-9]+", "-") + "-" + DateTime.Now.Ticks + ".cmd");
-            string body = a.Builtin == "build-android" ? BuildAndroid(a.Repo) : BuildDotNet(a.Repo);
+            string body = a.Builtin == "build-android" ? BuildAndroid(a.Repo) : a.Builtin == "build-unity" ? BuildUnity(a.Repo) : BuildDotNet(a.Repo);
             File.WriteAllText(path, "@echo off\r\nchcp 65001 >nul\r\n" + body + "\r\n", new UTF8Encoding(false));
             return path;
         }
@@ -1837,6 +1913,33 @@ namespace LaunchWick
                 // Moved, so there is only ever one app file
                 "move /y " + made + " \"" + apk + "\" >nul\r\nif errorlevel 1 exit /b 1\r\n" +
                 "explorer /select,\"" + apk + "\"\r\nexit /b 0";
+        }
+
+        // Runs the game's own build method in the Unity version it asks for, without a window, and shows the APK.
+        // Unity ends with the same exit code for every problem, so the reason comes from its log and from what it prints.
+        // That the project is open already is only printed.
+        static string BuildUnity(string game)
+        {
+            string version = Projects.UnityVersion(game), method = Projects.UnityBuild(game), editor = UnityEditors.Find(version);
+            // A project that no editor has opened yet has nothing to convert, so a newer Unity can build it
+            if (editor == null && !File.Exists(Path.Combine(game, "ProjectSettings", "ProjectSettings.asset"))) editor = UnityEditors.Newer(version);
+            if (method == null) return "echo The build method of this game was not found.\r\nexit /b 1";
+            if (editor == null) return "echo Unity " + version + " is not installed. Add it in Unity Hub, with Android Build Support.\r\nexit /b 1";
+            string used = Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(editor)));
+            if (!UnityEditors.HasAndroid(editor)) return "echo Unity " + used + " has no Android Build Support. In Unity Hub, open Installs, click the gear of this version, then Add modules.\r\nexit /b 1";
+            string folder = game.Replace("%", "%%"), log = "\"" + folder + "\\Logs\\build.log\"", said = "\"" + folder + "\\Logs\\build-output.txt\"";
+            return "cd /d \"" + folder + "\" || exit /b 1\r\n" +
+                // An old log would give an old reason
+                "if not exist Logs md Logs\r\nif exist " + log + " del /q " + log + "\r\n" +
+                "echo Building with Unity " + used + ". The first build is the slowest.\r\n" +
+                "\"" + editor.Replace("%", "%%") + "\" -batchmode -quit -projectPath \"" + folder + "\" -buildTarget Android -executeMethod " + method + " -logFile " + log + " >" + said + " 2>&1\r\n" +
+                // A crash gives a number below zero, which "if errorlevel 1" would take for a success
+                "if %errorlevel% equ 0 goto built\r\n" +
+                "for /f \"usebackq delims=\" %%e in (`findstr /c:\"): error \" " + log + " 2^>nul`) do (echo The code does not compile. The first error:& echo %%e& exit /b 1)\r\n" +
+                "findstr /c:\"another Unity instance\" /c:\"Multiple Unity instances\" " + said + " " + log + " >nul 2>nul && (echo This project is open in Unity. Close it, then build again.& exit /b 1)\r\n" +
+                "findstr /c:\"No valid Unity Editor license\" " + said + " " + log + " >nul 2>nul && (echo Unity has no license. Sign in to Unity Hub, then build again.& exit /b 1)\r\n" +
+                "type " + said + " 2>nul\r\necho Unity stopped the build. The reason is in " + log + "\r\nexit /b 1\r\n" +
+                ":built\r\nfor /f \"delims=\" %%a in ('dir /b /a-d /o-d Builds\\*.apk 2^>nul') do (explorer /select,\"" + folder + "\\Builds\\%%a\"& exit /b 0)\r\nexit /b 0";
         }
 
         // Publishes one exe with the .NET SDK, puts it in the app's folder and starts it
@@ -1924,9 +2027,8 @@ namespace LaunchWick
     static class UnityEditors
     {
         // Unity Hub keeps editors in its default folder, or in the one set under Preferences > Installs
-        public static string Find(string version)
+        static List<string> Roots()
         {
-            if (version == null) return null;
             List<string> roots = new List<string>
             {
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Unity", "Hub", "Editor"),
@@ -1941,12 +2043,40 @@ namespace LaunchWick
                 }
             }
             catch { }
-            foreach (string r in roots)
+            return roots;
+        }
+
+        public static string Find(string version)
+        {
+            if (version == null) return null;
+            foreach (string r in Roots())
             {
                 string exe = Path.Combine(r, version, "Editor", "Unity.exe");
                 if (File.Exists(exe)) return exe;
             }
             return null;
+        }
+
+        public static bool HasAndroid(string exe) { return Directory.Exists(Path.Combine(Path.GetDirectoryName(exe), "Data", "PlaybackEngines", "AndroidPlayer")); }
+
+        // The newest installed release that is newer than this version, has the same first number and can build for Android
+        public static string Newer(string version)
+        {
+            int[] wanted = Numbers(version);
+            if (wanted == null) return null;
+            return Roots().Where(Directory.Exists).SelectMany(r => Directory.GetDirectories(r))
+                .Select(d => new { Exe = Path.Combine(d, "Editor", "Unity.exe"), At = Numbers(Path.GetFileName(d)) })
+                .Where(e => e.At != null && e.At[0] == wanted[0] && Rank(e.At) > Rank(wanted) && File.Exists(e.Exe) && HasAndroid(e.Exe))
+                .OrderByDescending(e => Rank(e.At)).Select(e => e.Exe).FirstOrDefault();
+        }
+
+        static long Rank(int[] n) { return n[1] * 100000000L + n[2] * 10000L + n[3]; }
+
+        // 6000.3.9f1 as four numbers, or null for an alpha or beta
+        static int[] Numbers(string version)
+        {
+            Match m = Regex.Match(version ?? "", "^(\\d+)\\.(\\d+)\\.(\\d+)f(\\d+)$");
+            return m.Success ? Enumerable.Range(1, 4).Select(i => int.Parse(m.Groups[i].Value)).ToArray() : null;
         }
 
         public static string Hub()
@@ -3097,6 +3227,7 @@ namespace LaunchWick
             // Frees the port before the next LaunchWick, after an update or restart, wants it
             Remote.Stop();
             Relay.Stop();
+            Notices.Hide();
             Sites.StopAll();
             SaveState();
             base.OnFormClosed(e);
@@ -3518,7 +3649,7 @@ namespace LaunchWick
             List<string> names = dots.Keys.ToList();
             Task.Factory.StartNew(() =>
             {
-                Dictionary<string, List<string>> repos = names.ToDictionary(n => n, n => Projects.Repos(Path.Combine(Projects.Root, n)));
+                Dictionary<string, List<string>> repos = names.ToDictionary(n => n, n => Projects.LinkedRepos(Path.Combine(Projects.Root, n)));
                 List<string> all = repos.Values.SelectMany(r => r).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                 System.Collections.Concurrent.ConcurrentDictionary<string, Changes> perRepo = new System.Collections.Concurrent.ConcurrentDictionary<string, Changes>(StringComparer.OrdinalIgnoreCase);
                 Parallel.ForEach(all, new ParallelOptions { MaxDegreeOfParallelism = 4 }, r => perRepo[r] = Projects.RepoChanges(r));
@@ -3526,9 +3657,13 @@ namespace LaunchWick
             }).ContinueWith(t =>
             {
                 if (IsDisposed || t.IsFaulted || generation != dotsGeneration) return;
+                // A repo that was just linked to GitHub, or no longer is, gets or loses its buttons
+                List<string> before;
+                bool relinked = t.Result.Item1.Any(kv => projectRepos.TryGetValue(kv.Key, out before) && !before.SequenceEqual(kv.Value));
                 projectRepos.Clear();
                 foreach (KeyValuePair<string, List<string>> kv in t.Result.Item1) projectRepos[kv.Key] = kv.Value;
                 repoChanges = t.Result.Item2;
+                if (relinked) KeepBottom(BuildGrid);
                 foreach (string n in projectRepos.Keys) PaintDot(n);
                 CountDots();
                 WatchRepos();
@@ -3553,6 +3688,19 @@ namespace LaunchWick
                 if (what != null) open.Add(new KeyValuePair<string, string>(kv.Key, what));
             }
             Relay.SetDots(open);
+            TellChanges(open);
+        }
+
+        // Notifies once per project that gets something to push, and again only after it was clean in between,
+        // like the phone app. What was told is saved, so a restart does not repeat it.
+        void TellChanges(List<KeyValuePair<string, string>> open)
+        {
+            // Turned off, nothing counts as told, so turning it on later reports what is open then
+            List<string> now = state.Notices ? open.Select(p => p.Key).ToList() : new List<string>();
+            if (state.Notices && now.Except(state.Told).Any()) Notices.Show(Notices.Title(open), Notices.Lines(open, state.Told), () => { if (!IsDisposed) { SetCollapsed(false); Activate(); } });
+            if (now.Count == state.Told.Count && !now.Except(state.Told).Any()) return;
+            state.Told = now;
+            SaveState();
         }
 
         // A project's dot from its repos' latest results
@@ -3561,7 +3709,7 @@ namespace LaunchWick
             Label dot;
             List<string> repos;
             if (!dots.TryGetValue(project, out dot) || dot.IsDisposed || !projectRepos.TryGetValue(project, out repos)) return;
-            if (repos.Count == 0) { dot.ForeColor = Look.Paper; UI.Tips.SetToolTip(dot, "Not a git repo"); return; }
+            if (repos.Count == 0) { dot.ForeColor = Look.Paper; UI.Tips.SetToolTip(dot, Projects.Repos(Path.Combine(Projects.Root, project)).Count > 0 ? "Not linked to GitHub yet" : "Not a git repo"); return; }
             Changes sum = new Changes { IsRepo = true };
             foreach (string r in repos)
             {
@@ -3658,6 +3806,7 @@ namespace LaunchWick
                         Build(project, a.Builds);
                         break;
                     case "build-android":
+                    case "build-unity":
                     case "build-dotnet":
                         Build(project, new List<ActionItem> { a });
                         break;
@@ -3670,7 +3819,7 @@ namespace LaunchWick
                     }
                     case "commit-all":
                     {
-                        List<string> repos = Projects.Repos(a.Repo);
+                        List<string> repos = Projects.LinkedRepos(a.Repo);
                         CommitDialog d = new CommitDialog(project + ", all repos", repos);
                         if (d.ShowDialog(this) != DialogResult.OK) return;
                         StringBuilder body = new StringBuilder();
@@ -3699,8 +3848,13 @@ namespace LaunchWick
                         break;
                     }
                     case "install":
-                        InstallApk(a.Repo);
+                    {
+                        // Looked up now, because a build may have made the app since the row was drawn
+                        string apk = Android.Find(a.Repo);
+                        if (apk == null) { UI.Say(this, a.Label + " has no Android app yet. Build it first."); return; }
+                        InstallApk(apk);
                         break;
+                    }
                     case "run-worker":
                     {
                         int port = Sites.Shown(project);
@@ -3733,7 +3887,7 @@ namespace LaunchWick
                         Discard(Path.GetFileName(a.Repo), new List<string> { a.Repo });
                         break;
                     case "discard-all":
-                        Discard(project + ", all repos", Projects.Repos(a.Repo));
+                        Discard(project + ", all repos", Projects.LinkedRepos(a.Repo));
                         break;
                     case "publish":
                         Scripts.Open("Publish " + project, Scripts.Publish(a.Repo));
@@ -4009,6 +4163,8 @@ namespace LaunchWick
             look.Row("Theme", themeBox);
             Tick startup = new Tick { Switch = true, Checked = Startup.IsOn() };
             look.Row("Start with Windows", startup);
+            Tick notices = new Tick { Switch = true, Checked = state.Notices };
+            look.Row("Notifications for changes to push", notices);
 
             string newRoot = Projects.Root;
             FlowLayoutPanel rootRow = UI.Strip(FlowDirection.LeftToRight);
@@ -4267,6 +4423,7 @@ namespace LaunchWick
             bool rootChanged = !string.Equals(newRoot, Projects.Root, StringComparison.OrdinalIgnoreCase);
             if (rootChanged) state.Root = newRoot;
             if (startup.Checked != Startup.IsOn()) Startup.Set(startup.Checked);
+            state.Notices = notices.Checked;
             state.RelayHost = Relay.HostOf(relayBox.Text);
             state.Remote = remote.Checked;
             state.RemoteTeam = Remote.TeamHost(teamBox.Text);
@@ -4345,7 +4502,7 @@ namespace LaunchWick
         const int ApkPart = 524288;
 
         // The actions a phone can run; opening editors and running dev servers need the PC
-        static readonly string[] builtins = { "commit", "commit-all", "discard", "discard-all", "build-all", "build-android", "build-dotnet", "publish", "unveil", "deploy", "link", "run", "run-worker", "install" };
+        static readonly string[] builtins = { "commit", "commit-all", "discard", "discard-all", "build-all", "build-android", "build-unity", "build-dotnet", "publish", "unveil", "deploy", "link", "run", "run-worker", "install" };
         static readonly string[] batVerbs = { "Publish", "Deploy", "Commit", "Build", "Unveil" };
 
 
@@ -4565,11 +4722,13 @@ namespace LaunchWick
             if (method == "GET" && bare == "/api/apk")
             {
                 ActionItem a = Find(Get(q, "p"), Get(q, "a"));
-                if (a == null || a.Builtin != "install" || !File.Exists(a.Repo)) { Send(s, 404, "text/plain", "That app is gone. Refresh."); return; }
+                if (a == null || a.Builtin != "install") { Send(s, 404, "text/plain", "That app is gone. Refresh."); return; }
+                string found = Android.Find(a.Repo);
+                if (found == null) { Send(s, 404, "text/plain", a.Label + " has no Android app yet. Build it first."); return; }
                 long at;
                 bool part = long.TryParse(Get(q, "at"), out at);
                 // A build may replace the file meanwhile; the phone sees that by the hash
-                using (FileStream apk = new FileStream(a.Repo, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (FileStream apk = new FileStream(found, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                 {
                     if (!part)
                     {
@@ -4637,7 +4796,7 @@ namespace LaunchWick
                 List<object> acts = new List<object>();
                 for (int j = 0; j < actions.Count; j++)
                     if (Allowed(actions[j])) acts.Add(new Dictionary<string, object> { { "id", j.ToString() }, { "verb", actions[j].Verb }, { "label", actions[j].Label }, { "kind", actions[j].Builtin ?? "bat" }, { "rank", Projects.VerbRank(actions[j].Verb) }, { "changes", ChangesOf(actions[j]) }, { "url", actions[j].Builtin == "link" ? actions[j].Repo : null } });
-                bool dirty = Projects.Repos(Path.Combine(Projects.Root, p)).Any(r => { Changes c = ChangesFor(r); return c.Files > 0 || c.Ahead > 0; });
+                bool dirty = Projects.LinkedRepos(Path.Combine(Projects.Root, p)).Any(r => { Changes c = ChangesFor(r); return c.Files > 0 || c.Ahead > 0; });
                 built[i] = new Dictionary<string, object> { { "name", p }, { "dirty", dirty }, { "actions", acts } };
             });
             List<object> groups = new List<object>();
@@ -4654,7 +4813,7 @@ namespace LaunchWick
         static object ChangesOf(ActionItem a)
         {
             if (a.Builtin != "commit" && a.Builtin != "commit-all" && a.Builtin != "discard" && a.Builtin != "discard-all") return null;
-            List<string> repos = a.Builtin.EndsWith("-all") ? Projects.Repos(a.Repo) : new List<string> { a.Repo };
+            List<string> repos = a.Builtin.EndsWith("-all") ? Projects.LinkedRepos(a.Repo) : new List<string> { a.Repo };
             int files = 0, ahead = 0;
             foreach (string r in repos) { Changes c = ChangesFor(r); files += c.Files; ahead += c.Ahead; }
             return new Dictionary<string, object> { { "files", files }, { "ahead", ahead } };
@@ -4681,7 +4840,7 @@ namespace LaunchWick
 
         static object CommitJson(ActionItem a)
         {
-            List<string> repos = a.Builtin == "commit-all" ? Projects.Repos(a.Repo) : new List<string> { a.Repo };
+            List<string> repos = a.Builtin == "commit-all" ? Projects.LinkedRepos(a.Repo) : new List<string> { a.Repo };
             List<object> list = new List<object>();
             foreach (string r in repos)
             {
@@ -4703,7 +4862,7 @@ namespace LaunchWick
         static object DiscardJson(ActionItem a)
         {
             List<object> list = new List<object>();
-            foreach (string r in a.Builtin == "discard-all" ? Projects.Repos(a.Repo) : new List<string> { a.Repo })
+            foreach (string r in a.Builtin == "discard-all" ? Projects.LinkedRepos(a.Repo) : new List<string> { a.Repo })
             {
                 string[] lines = DirtyLines(r);
                 if (lines.Length == 0) continue;
@@ -4726,7 +4885,7 @@ namespace LaunchWick
         static string DiscardScript(ActionItem a, bool includeNew)
         {
             StringBuilder b = new StringBuilder();
-            foreach (string r in a.Builtin == "discard-all" ? Projects.Repos(a.Repo) : new List<string> { a.Repo })
+            foreach (string r in a.Builtin == "discard-all" ? Projects.LinkedRepos(a.Repo) : new List<string> { a.Repo })
             {
                 string[] lines = DirtyLines(r);
                 if (lines.Length == 0) continue;
@@ -4754,7 +4913,7 @@ namespace LaunchWick
                 case "commit-all":
                 {
                     StringBuilder b = new StringBuilder();
-                    foreach (string r in Projects.Repos(a.Repo))
+                    foreach (string r in Projects.LinkedRepos(a.Repo))
                     {
                         Changes c = Projects.RepoChanges(r);
                         if (c.Files > 0 || c.Ahead > 0) b.Append(Scripts.CommitBlock(r, c.Files > 0 ? message(r) : null));
@@ -4775,6 +4934,7 @@ namespace LaunchWick
                     return b.ToString();
                 }
                 case "build-android":
+                case "build-unity":
                 case "build-dotnet": return "call \"" + Scripts.BuildFile(a).Replace("%", "%%") + "\"";
                 case "publish": return Scripts.Publish(a.Repo);
                 case "unveil": return Scripts.Unveil(a.Repo);
@@ -4903,6 +5063,60 @@ namespace LaunchWick
         }
     }
 
+    // ---------- notifications ----------
+
+    // Windows shows these for an icon next to the clock, so LaunchWick has one there while a notification is up
+    static class Notices
+    {
+        static NotifyIcon icon;
+        static System.Windows.Forms.Timer end;
+        static Action clicked;
+
+        public static string Title(List<KeyValuePair<string, string>> open)
+        {
+            return open.Count == 1 ? open[0].Key + " has changes to push" : open.Count + " projects have changes to push";
+        }
+
+        // One line per project, the new ones first. Windows takes 255 characters at most.
+        public static string Lines(List<KeyValuePair<string, string>> open, List<string> told)
+        {
+            if (open.Count == 1) return open[0].Value;
+            List<string> lines = open.OrderBy(p => told.Contains(p.Key)).Select(p => p.Key + ": " + p.Value).ToList();
+            int shown = lines.Count > 4 ? 3 : lines.Count; // a notification has room for four lines
+            Func<string> text = () => string.Join("\n", lines.Take(shown)) + (shown < lines.Count ? "\nand " + (lines.Count - shown) + " more" : "");
+            while (shown > 1 && text().Length > 255) shown--;
+            return text();
+        }
+
+        public static void Show(string title, string text, Action click)
+        {
+            if (icon == null)
+            {
+                icon = new NotifyIcon { Text = Program.Name };
+                try { icon.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { icon.Icon = SystemIcons.Application; }
+                icon.BalloonTipClicked += (s, e) => { Hide(); clicked(); };
+                icon.BalloonTipClosed += (s, e) => Hide();
+                icon.MouseClick += (s, e) => { Hide(); clicked(); };
+                // Windows does not say when it kept a notification back, for example in Do not disturb
+                end = new System.Windows.Forms.Timer { Interval = 60000 };
+                end.Tick += (s, e) => Hide();
+            }
+            clicked = click;
+            icon.Visible = true;
+            icon.ShowBalloonTip(10000, title.Length > 63 ? title.Substring(0, 60) + "..." : title, text.Length > 255 ? text.Substring(0, 252) + "..." : text, ToolTipIcon.None);
+            end.Stop();
+            end.Start();
+        }
+
+        // Also when LaunchWick closes, or the icon stays behind until the mouse passes over it
+        public static void Hide()
+        {
+            if (icon == null) return;
+            end.Stop();
+            icon.Visible = false;
+        }
+    }
+
     // ---------- Android devices ----------
 
     static class Android
@@ -4930,6 +5144,12 @@ namespace LaunchWick
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
             return found;
+        }
+
+        // The APK behind an Install button: the file itself, or the newest one of a project that had none yet
+        public static string Find(string place)
+        {
+            return File.Exists(place) ? place : Directory.Exists(place) ? Newest(place).FirstOrDefault() : null;
         }
 
         public static string Adb()

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.19
+
+- **Build** no longer needs a bat for Unity games. A game whose code has a build method for Android gets it, on the panel and the phone. A `Build APK` bat no longer shows there.
+- A failed Unity build says why: the first compile error, the project is open in Unity, or Unity has no license.
+- **Commit** and **Discard** show once a repo is linked to GitHub. Before, a repo without an `origin` had both, and the push failed. The dot and the counts skip such a repo too, and its buttons come by themselves once it is linked.
+- **Install** shows for every Android app and Unity game with an Android app id, also before the first build. Without an APK it says to build first.
+- Windows notifications when a project gets changes to push, once per project until it is clean again. Click one to open the panel. They can be turned off in **Settings > General**.
+
 ## 0.3.18
 
 - The arrow in the corner of the windows on the phone page points down, because it closes them. Before, it pointed up.
