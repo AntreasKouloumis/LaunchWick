@@ -3359,9 +3359,10 @@ public static class LaunchWickBuild
             Remote.Apply(state.Remote, state.RemoteTeam, state.RemoteAud, () => state.Projects, () => repoChanges);
             Relay.Apply(state.Phones);
 
-            // Edits in the working tree are picked up every 30 seconds and whenever the panel gets focus
+            // Edits in the working tree are picked up every 30 seconds while the panel is in use, whenever it gets focus,
+            // and every 5 minutes folded or behind other windows, because a round starts two git commands for each project
             dotTimer = new System.Windows.Forms.Timer { Interval = 30000 };
-            dotTimer.Tick += (s, e) => RefreshDots();
+            dotTimer.Tick += (s, e) => { if (!state.Collapsed && Form.ActiveForm != null || (DateTime.Now - lastDots).TotalSeconds > 290) RefreshDots(); };
             dotTimer.Start();
             Activated += (s, e) => { if ((DateTime.Now - lastDots).TotalSeconds > 3) RefreshDots(); };
 
@@ -3459,15 +3460,40 @@ public static class LaunchWickBuild
                 if (e.Button != MouseButtons.Left) return;
                 Point before = Location;
                 Native.Drag(this);
-                if (Location != before && state.Corner != "Free") MeasureCorner();
+                if (Location != before) Dropped(before);
                 SaveState();
             };
             foreach (Control c in new Control[] { header, left, right, mark, title }) c.MouseDown += drag;
 
             ContextMenuStrip menu = UI.Menu();
-            menu.Items.Add("Open projects folder", null, (s, e) => Process.Start("explorer.exe", "\"" + Projects.Root + "\""));
+            menu.ShowCheckMargin = true;
+            // The same order as in the right-click menu of every other foldable tab
+            ToolStripItem open = menu.Items.Add("Open " + Program.Name, null, (s, e) => SetCollapsed(!state.Collapsed));
             menu.Items.Add("Settings", null, (s, e) => ShowSettings());
-            foreach (Control c in new Control[] { header, left, mark, title }) c.ContextMenuStrip = menu;
+            ToolStripMenuItem position = new ToolStripMenuItem("Position");
+            for (int i = 0; i < CornerKeys.Length; i++)
+            {
+                string key = CornerKeys[i];
+                position.DropDownItems.Add(CornerNames[i], null, (s, e) => { MoveTo(key); SaveState(); }).Tag = key;
+            }
+            ToolStripDropDownMenu corners = (ToolStripDropDownMenu)position.DropDown;
+            corners.Renderer = new ThemedRenderer();
+            corners.ShowImageMargin = false;
+            corners.ShowCheckMargin = true;
+            menu.Items.Add(position);
+            ToolStripMenuItem start = new ToolStripMenuItem("Start with Windows", null, (s, e) => Startup.Set(!Startup.IsOn()));
+            menu.Items.Add(start);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Open projects folder", null, (s, e) => Process.Start("explorer.exe", "\"" + Projects.Root + "\""));
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Quit", null, (s, e) => Close());
+            menu.Opening += (s, e) =>
+            {
+                open.Text = (state.Collapsed ? "Open " : "Fold ") + Program.Name;
+                start.Checked = Startup.IsOn();
+                foreach (ToolStripMenuItem item in position.DropDownItems) item.Checked = (string)item.Tag == state.Corner;
+            };
+            ContextMenuStrip = menu;
 
             reload.Click += (s, e) => { KeepBottom(BuildGrid); RefreshDots(); };
             settings.Click += (s, e) => ShowSettings();
@@ -3506,21 +3532,38 @@ public static class LaunchWickBuild
             ClientSize = new Size(width, size.Height + Look.S(pad[1] + pad[3]));
         }
 
-        // Dropped somewhere, the panel belongs to the nearest corner and keeps that distance from it, across and up or down
-        void MeasureCorner()
+        static readonly string[] CornerKeys = { "BottomLeft", "BottomRight", "TopLeft", "TopRight", "Free" };
+        static readonly string[] CornerNames = { "Bottom left corner", "Bottom right corner", "Top left corner", "Top right corner", "Free" };
+
+        // Dropped somewhere, the panel stays there as Free. The padding keeps its numbers, so picking a corner again brings back the old place.
+        void Dropped(Point before)
         {
-            Rectangle area = Screen.FromRectangle(Bounds).WorkingArea;
-            int left = Left - area.Left, right = area.Right - Right, top = Top - area.Top, bottom = area.Bottom - Bottom;
-            state.Corner = (top < bottom ? "Top" : "Bottom") + (left <= right ? "Left" : "Right");
-            state.PadX = (int)Math.Round(Math.Max(0, Math.Min(left, right)) / Look.Scale);
-            state.PadY = (int)Math.Round(Math.Max(0, Math.Min(top, bottom)) / Look.Scale);
+            // Open and pushed in by the screen edge, a move to the side leaves the height of the tab alone
+            bool aside = !state.Collapsed && state.Corner == "Free" && state.Bottom.HasValue && before.Y + Height != state.Bottom.Value && Math.Abs(Top - before.Y) <= Look.S(24);
+            state.Corner = "Free";
+            state.Left = Left;
+            if (!aside) state.Bottom = Bottom;
             SnapCorner();
         }
 
-        // At a corner the panel keeps its padding after every change; Free, it keeps its bottom edge
+        void MoveTo(string corner)
+        {
+            if (corner == "Free" && state.Corner != "Free") { state.Left = Left; state.Bottom = Bottom; }
+            state.Corner = corner;
+            SnapCorner();
+        }
+
+        // At a corner the panel keeps its padding after every change; Free, it keeps its bottom edge and stays whole on the screen
         void SnapCorner()
         {
-            if (state.Corner == "Free") return;
+            if (state.Corner == "Free")
+            {
+                if (!state.Left.HasValue || !state.Bottom.HasValue) return;
+                Rectangle on = Screen.FromPoint(new Point(state.Left.Value, state.Bottom.Value - 4)).WorkingArea;
+                Left = Math.Max(on.Left, Math.Min(state.Left.Value, on.Right - Width));
+                Top = Math.Max(on.Top, Math.Min(state.Bottom.Value, on.Bottom) - Height);
+                return;
+            }
             Rectangle area = Screen.FromRectangle(Bounds).WorkingArea;
             int mx = Look.S(state.PadX), my = Look.S(state.PadY);
             Left = state.Corner.EndsWith("Left") ? area.Left + mx : area.Right - Width - mx;
@@ -3560,12 +3603,14 @@ public static class LaunchWickBuild
                 UI.Tips.SetToolTip(collapse, value ? "Unfold" : "Fold");
             });
             SaveState();
+            // Folded, it looked for changes only every 5 minutes
+            if (!value && (DateTime.Now - lastDots).TotalSeconds > 3) RefreshDots();
         }
 
         void SaveState()
         {
-            state.Left = Left;
-            state.Bottom = Bottom;
+            // Free, these hold the place it was dropped at, also while the screen edge pushes the open panel away from it
+            if (state.Corner != "Free" || !state.Left.HasValue || !state.Bottom.HasValue) { state.Left = Left; state.Bottom = Bottom; }
             state.Save();
         }
 
@@ -4395,17 +4440,15 @@ public static class LaunchWickBuild
             general.Controls.Add(look);
 
             Card place = new Card(wide);
-            string[] cornerKeys = { "BottomLeft", "BottomRight", "TopLeft", "TopRight", "Free" };
-            string[] cornerNames = { "Bottom left corner", "Bottom right corner", "Top left corner", "Top right corner", "Free" };
             Picker cornerBox = UI.Pick(210);
-            cornerBox.Items.AddRange(cornerNames);
-            cornerBox.SelectedIndex = Math.Max(0, Array.IndexOf(cornerKeys, state.Corner));
+            cornerBox.Items.AddRange(CornerNames);
+            cornerBox.SelectedIndex = Math.Max(0, Array.IndexOf(CornerKeys, state.Corner));
             place.Row("Position", cornerBox);
-            // The gap from the corner; dragging the panel sets it too
+            // The gap from the corner; dragging the panel leaves it alone
             Stepper padX = new Stepper(0, 9999, state.PadX), padY = new Stepper(0, 9999, state.PadY);
             place.Row("Padding X", padX);
             place.Row("Padding Y", padY);
-            Action padsMatter = () => padX.Enabled = padY.Enabled = cornerKeys[Math.Max(0, cornerBox.SelectedIndex)] != "Free";
+            Action padsMatter = () => padX.Enabled = padY.Enabled = CornerKeys[Math.Max(0, cornerBox.SelectedIndex)] != "Free";
             cornerBox.SelectedIndexChanged += (s, e) => padsMatter();
             padsMatter();
             general.Controls.Add(place);
@@ -4625,9 +4668,9 @@ public static class LaunchWickBuild
                 else if (now != want.Name) { state.Projects.Remove(kv.Key); InsertInto(state.Projects, kv.Key, want.Name); }
             }
 
-            state.Corner = cornerKeys[Math.Max(0, cornerBox.SelectedIndex)];
             state.PadX = padX.Value;
             state.PadY = padY.Value;
+            MoveTo(CornerKeys[Math.Max(0, cornerBox.SelectedIndex)]);
             bool rootChanged = !string.Equals(newRoot, Projects.Root, StringComparison.OrdinalIgnoreCase);
             if (rootChanged) state.Root = newRoot;
             if (startup.Checked != Startup.IsOn()) Startup.Set(startup.Checked);
@@ -6405,7 +6448,7 @@ function theme(name){
 function settings(){
   const k=kept(),row=(id,label,on,able)=>'<label'+(able?'':' class=""off""')+'><span>'+label+'</span><input type=""checkbox"" id=""'+id+'""'+(on?' checked':'')+(able?'':' disabled')+'></label>';
   let h='<h3>Settings</h3>';
-  // The bubble keeps the connection open, so the number and the notifications need it
+  // The phone looks for changes and waits for a job only while the bubble is on, so the number and the notifications need it
   if(k)h+='<div class=""card"">'+row('sBubble','Bubble over other apps',k.bubble,true)+row('sNumber','Number of projects with changes',k.number&&k.bubble,k.bubble)+row('sNotices','Notifications for changes and finished jobs',k.notices&&k.bubble,k.bubble)+'</div>';
   h+='<div class=""card""><label><span>Theme</span><select id=""sTheme"">'+['Default'].concat(THEMES.map(t=>t[0])).map(n=>'<option'+(n===themeName()?' selected':'')+'>'+esc(n)+'</option>').join('')+'</select></label></div>';
   if(k)h+='<div class=""card""><div><span>'+esc(k.pc||'This PC')+'</span><button id=""sUnpair"">Unpair</button></div></div>';

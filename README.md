@@ -93,10 +93,10 @@ Every request must carry a valid Cloudflare Access token for your team and app, 
 
 ## Settings
 
-Right-click the header or click the gear for:
+Right-click LaunchWick and pick **Settings**, or click the gear, for:
 
 - **Theme:** Default, Darcula, Dark Modern, Dracula, Nord, Catppuccin Mocha, Solarized Light.
-- **Position:** a corner of the screen, or Free: wherever you drag it.
+- **Position:** a corner of the screen, or Free: wherever you drag it. A drag leaves the padding alone, so a corner picked in the right-click menu brings back the old place.
 - **Sections:** the order of the kinds on the panel.
 - **Projects:** which folders show, and the kind of each.
 - **Start with Windows.**

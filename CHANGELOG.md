@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Every foldable tab has the same right-click menu, in its own colours: open or fold, **Settings**, **Position**, **Start with Windows** and **Quit**. **Open projects folder** is still there.
+- Dragging the panel switches its position to **Free** and leaves the padding alone. Picking a corner again brings the panel back to its old place.
+- Folded or behind other windows, LaunchWick looks for changed files every 5 minutes. Before, it did so every 30 seconds. Commits and pushes still show at once, and so do all changes when you open it.
 - On the phone page, a build, commit, install or site that is running can be minimized into a bubble and opened again. It keeps running, and the bubble turns into a check mark or an exclamation mark with its name when it ends. Before, closing the window lost it.
 - What runs on the PC is still there after the page was closed and opened again.
 - An install shows a thin bar with its percentage, in the window and on the bubble.
