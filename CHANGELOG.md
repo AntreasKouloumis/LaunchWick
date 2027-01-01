@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.22
+
+- A build of one app in a suite names the app and the suite, for example "Build HabitHell of VitaGrade", on the panel and the phone. Before, the phone said "Build VitaGrade" for each of them.
+- Phone apps are named in one way: **Build** says "LaunchWick Mobile", with a space, and **Install** says "LaunchWick". Before, both said "LaunchWickMobile".
+
 ## 0.3.21
 
 - **Open** picks the program by itself, for every project and each repo of a suite: Unity, Unreal, Android Studio, or a code editor (Rider, Visual Studio or VS Code). A project with one app opens at once; with several, Open lists them. Before, a suite had Open for games only.

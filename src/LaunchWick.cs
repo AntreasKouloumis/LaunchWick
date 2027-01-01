@@ -876,7 +876,7 @@ namespace LaunchWick
 
     static class Brand
     {
-        public const string Version = "0.3.21";
+        public const string Version = "0.3.22";
         public const string Author = "Antreas Kouloumis";
         public const string Site = "https://www.antreaskouloumis.com";
 
@@ -1404,6 +1404,37 @@ namespace LaunchWick
             return verb.IndexOf(project, StringComparison.OrdinalIgnoreCase) >= 0 ? verb : verb + " " + project;
         }
 
+        // One app of a suite is named with its suite: "HabitHell of VitaGrade". The app that has the suite's own name stays as it is.
+        public static string OfSuite(string label, string project)
+        {
+            bool own = label.Equals(project, StringComparison.OrdinalIgnoreCase) || label.StartsWith(project + " ", StringComparison.OrdinalIgnoreCase);
+            return IsAll(label) || own || !IsSuite(project) ? label : label + " of " + project;
+        }
+
+        // A phone app with a folder of its own, like LaunchWickMobile, is "LaunchWick Mobile" in Build, as an app with an android folder is.
+        // Install is only for phones, so there it is "LaunchWick".
+        static string PhoneName(string name, string ending)
+        {
+            return Regex.Replace(name, "(?<=[a-z0-9])[ -]?Mobile$", ending);
+        }
+
+        static bool IsAll(string label)
+        {
+            return label.Equals("All", StringComparison.OrdinalIgnoreCase) || label.StartsWith("All ", StringComparison.OrdinalIgnoreCase);
+        }
+
+        static bool IsSuite(string project)
+        {
+            string folder = System.IO.Path.Combine(Root, project);
+            return !IsRepo(folder) && Repos(folder).Count >= 2;
+        }
+
+        // What an action is called while it runs: "Build HabitHell of VitaGrade" for one app of a suite, "Build VitaGrade" for all of them
+        public static string Title(ActionItem a, string project)
+        {
+            return a.Verb == "Build" && !IsAll(a.Label) && IsSuite(project) ? "Build " + OfSuite(a.Label, project) : Named(a.Verb, project);
+        }
+
         public static List<ActionItem> Actions(string project, string kind)
         {
             List<ActionItem> bats = new List<ActionItem>();
@@ -1442,11 +1473,11 @@ namespace LaunchWick
             list.AddRange(Opens(folder, repos));
             List<string> apks = Android.Newest(folder);
             foreach (string apk in apks)
-                list.Add(new ActionItem { Verb = "Install", Label = System.IO.Path.GetFileNameWithoutExtension(apk), Builtin = "install", Repo = apk });
+                list.Add(new ActionItem { Verb = "Install", Label = PhoneName(System.IO.Path.GetFileNameWithoutExtension(apk), ""), Builtin = "install", Repo = apk });
             // An Android app or game has Install before its first build too, and then says that it needs one
             foreach (string app in Games(folder).Where(IsAndroidGame).Concat(new[] { folder }.Concat(repos).Where(a => AndroidBuild(a) != null)).Distinct(StringComparer.OrdinalIgnoreCase))
                 if (!apks.Any(apk => apk.StartsWith(app + "\\", StringComparison.OrdinalIgnoreCase)))
-                    list.Add(new ActionItem { Verb = "Install", Label = System.IO.Path.GetFileName(app), Builtin = "install", Repo = app });
+                    list.Add(new ActionItem { Verb = "Install", Label = PhoneName(System.IO.Path.GetFileName(app), ""), Builtin = "install", Repo = app });
             if (HasDevScript(folder)) list.Add(new ActionItem { Verb = "Run", Label = project, Builtin = "run", Repo = folder });
             foreach (string r in linked)
             {
@@ -1487,7 +1518,7 @@ namespace LaunchWick
             {
                 string name = System.IO.Path.GetFileName(app), android = AndroidBuild(app);
                 if (DotNetProject(app) != null) list.Add(new ActionItem { Verb = "Build", Label = name, Builtin = "build-dotnet", Repo = app });
-                if (android != null) list.Add(new ActionItem { Verb = "Build", Label = android == app ? name : name + " Mobile", Builtin = "build-android", Repo = app });
+                if (android != null) list.Add(new ActionItem { Verb = "Build", Label = android == app ? PhoneName(name, " Mobile") : name + " Mobile", Builtin = "build-android", Repo = app });
             }
             // A finished app runs without a bat too: the exe a build left in its folder, or its page while there is none
             if ((kind == "Apps" || kind == "Suites") && !list.Any(a => a.Verb == "Run"))
@@ -3277,7 +3308,6 @@ public static class LaunchWickBuild
         {
             { "Discard", "Discard uncommitted changes in {0}" },
             { "Run", "Run {0} locally" },
-            { "Build", "Build {0}" },
             { "Install", "Install {0} on the connected Android device" },
             { "Commit", "Commit and push {0}" },
             { "Publish", "Publish {0}: develop goes live, still behind the access code" },
@@ -3723,6 +3753,7 @@ public static class LaunchWickBuild
                     string tip;
                     b = UI.IconButton(verb == "Open" && items[0].Tool != null ? Glyph.ForOpen(items) : Glyph.For(verb), verb == "Open link" ? "Open " + items[0].Repo
                         : verb == "Open" && items[0].Tool != null ? "Open " + project + " in " + items[0].Tool
+                        : verb == "Build" ? Projects.Title(items[0], project)
                         : verbTip.TryGetValue(verb, out tip) ? string.Format(tip, project)
                         // A bat named after its project, like "Portfolio Admin", is one of its tools
                         : verb.StartsWith(project + " ", StringComparison.OrdinalIgnoreCase) ? "Open " + verb : Projects.Named(verb, project));
@@ -4070,14 +4101,14 @@ public static class LaunchWickBuild
             }
             catch (Exception e)
             {
-                UI.Say(this, Projects.Named(a.Verb, project) + " did not start: " + e.Message);
+                UI.Say(this, Projects.Title(a, project) + " did not start: " + e.Message);
             }
         }
 
         // Builds run without a console window, one after another; only a failed one shows what it said, and the rest still run
         void Build(string project, List<ActionItem> builds)
         {
-            string bat = Scripts.BuildFile(builds[0]), name = "Build " + builds[0].Label;
+            string bat = Scripts.BuildFile(builds[0]), name = "Build " + Projects.OfSuite(builds[0].Label, project);
             string log = Scripts.TempFile("");
             ProcessStartInfo info = new ProcessStartInfo("cmd.exe", "/c \"\"" + bat + "\" <nul >\"" + log + "\" 2>&1\"") { WorkingDirectory = Path.GetDirectoryName(bat), UseShellExecute = false, CreateNoWindow = true };
             Process p = Process.Start(info);
@@ -4090,7 +4121,7 @@ public static class LaunchWickBuild
                 if (builds.Count > 1)
                 {
                     try { Build(project, builds.Skip(1).ToList()); }
-                    catch (Exception e) { UI.Say(this, "Build " + builds[1].Label + " did not start: " + e.Message); }
+                    catch (Exception e) { UI.Say(this, "Build " + Projects.OfSuite(builds[1].Label, project) + " did not start: " + e.Message); }
                 }
                 if (t.Result == 0) return;
                 string said = "";
@@ -4944,7 +4975,7 @@ public static class LaunchWickBuild
                 bool includeNew = d.ContainsKey("includeNew") && d["includeNew"] is bool && (bool)d["includeNew"];
                 string script = a.Builtin == "discard" || a.Builtin == "discard-all" ? DiscardScript(a, includeNew) : Script(project, a, messages, pushOnly);
                 if (script == null) { Send(s, 400, "text/plain", "This action only runs on the PC."); return; }
-                Json(s, new Dictionary<string, object> { { "job", Start(Projects.Named(a.Verb, project), script) } });
+                Json(s, new Dictionary<string, object> { { "job", Start(Projects.Title(a, project), script) } });
                 return;
             }
             Send(s, 404, "text/plain", "Not found.");
@@ -4972,7 +5003,7 @@ public static class LaunchWickBuild
                 List<ActionItem> actions = Projects.Actions(p, rows[i].Value);
                 List<object> acts = new List<object>();
                 for (int j = 0; j < actions.Count; j++)
-                    if (Allowed(actions[j])) acts.Add(new Dictionary<string, object> { { "id", j.ToString() }, { "verb", actions[j].Verb }, { "label", actions[j].Label }, { "kind", actions[j].Builtin ?? "bat" }, { "rank", Projects.VerbRank(actions[j].Verb) }, { "changes", ChangesOf(actions[j]) }, { "url", actions[j].Builtin == "link" ? actions[j].Repo : null } });
+                    if (Allowed(actions[j])) acts.Add(new Dictionary<string, object> { { "id", j.ToString() }, { "verb", actions[j].Verb }, { "label", actions[j].Label }, { "title", Projects.Title(actions[j], p) }, { "kind", actions[j].Builtin ?? "bat" }, { "rank", Projects.VerbRank(actions[j].Verb) }, { "changes", ChangesOf(actions[j]) }, { "url", actions[j].Builtin == "link" ? actions[j].Repo : null } });
                 bool dirty = Projects.LinkedRepos(Path.Combine(Projects.Root, p)).Any(r => { Changes c = ChangesFor(r); return c.Files > 0 || c.Ahead > 0; });
                 built[i] = new Dictionary<string, object> { { "name", p }, { "dirty", dirty }, { "actions", acts } };
             });
@@ -6466,8 +6497,9 @@ async function act(p,x){
     dc.onclick=()=>run(p,a,'Discard '+p,{includeNew:!!(nw&&nw.checked)});
     return;
   }
-  if(!confirm(v+' '+p+'?'+(v==='Unveil'?'\n\nThe full site becomes public, search engines included.':'')))return;
-  run(p,a,v+' '+p,{});
+  const t=x.title||v+' '+p;
+  if(!confirm(t+'?'+(v==='Unveil'?'\n\nThe full site becomes public, search engines included.':'')))return;
+  run(p,a,t,{});
 }
 // The LaunchWick app sends this itself: a web view does not pass on what a request carries
 const waiting={};
