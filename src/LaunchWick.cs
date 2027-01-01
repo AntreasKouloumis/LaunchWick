@@ -6357,10 +6357,20 @@ pre.log{background:var(--paper2);border:1px solid var(--line);border-radius:10px
 .card input:before{content:'';position:absolute;left:3px;top:3px;width:20px;height:20px;border-radius:50%;background:var(--ink);transition:transform .15s}
 .card input:checked{background:var(--accent)}.card input:checked:before{transform:translateX(18px);background:var(--on)}
 .card select,.card button{font:inherit;font-size:15px;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:7px 10px;max-width:60%}.card button{color:var(--danger)}.card :focus-visible{outline:2px solid var(--accent)}
+.bar{height:3px;border-radius:2px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;border-radius:2px;background:var(--accent);transition:width .3s}.bar.bad i{background:var(--danger)}
+.bar.some i{width:40%;animation:some 1.2s ease-in-out infinite alternate}@keyframes some{from{transform:translateX(-40%)}to{transform:translateX(190%)}}@media(prefers-reduced-motion:reduce){.bar.some i{animation:none;width:100%;opacity:.5}}
+.state+.bar{margin:0 0 14px}
+#bubbles{position:fixed;right:14px;bottom:calc(env(safe-area-inset-bottom) + 14px);display:flex;flex-direction:column;align-items:flex-end;gap:10px;pointer-events:none}
+.bub{pointer-events:auto;display:flex;align-items:center;gap:8px;max-width:calc(100vw - 28px);background:none;border:0;padding:0}
+.bub em{font-style:normal;font-size:13px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:var(--paper2);border:1px solid var(--line);border-radius:8px;padding:5px 9px}
+.bub>span{flex:none;width:56px;height:56px;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;background:var(--paper2);border:1px solid var(--accent);box-shadow:0 3px 12px rgba(0,0,0,.4)}
+.bub b{display:flex;align-items:center;height:20px;font-size:14px;font-weight:600}.bub svg{width:20px;height:20px}.bub .bar{width:32px}
+.bub.ok>span{background:var(--accent);color:var(--on)}.bub.bad>span{background:var(--danger);border-color:var(--danger);color:#fff}.bub.ok .bar,.bub.bad .bar,.bub:not(.ok):not(.bad) em{display:none}
 .fit .box{max-height:100vh}.fit pre.log{max-height:320px}
 </style></head><body>
 <header style=""padding:12px 18px 6px""><img class=""mark"" src=""/mark.png?v=0.3.5"" alt=""""><h1>LaunchWick</h1><button class=""ghost"" id=""bubble"" aria-label=""Bubble over other apps"" style=""display:none""><svg viewBox=""0 0 24 24"" fill=""none"" stroke=""currentColor"" stroke-width=""2"" stroke-linecap=""round""><path d=""M11 20a8 8 0 1 1 9-9""/><circle cx=""18"" cy=""18"" r=""3.5""/></svg></button><button class=""ghost"" id=""reload"" aria-label=""Refresh""><svg viewBox=""0 0 24 24"" fill=""none"" stroke=""currentColor"" stroke-width=""2"" stroke-linecap=""round""><path d=""M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5""/></svg></button><button class=""ghost"" id=""gear"" aria-label=""Settings""><svg viewBox=""0 0 24 24"" fill=""none"" stroke=""currentColor"" stroke-width=""2"" stroke-linecap=""round""><path stroke-linejoin=""round"" d=""M19.13 10.03L21.86 10.31L21.86 13.69L19.13 13.97L18.44 15.65L20.17 17.77L17.77 20.17L15.65 18.44L13.97 19.13L13.69 21.86L10.31 21.86L10.03 19.13L8.35 18.44L6.23 20.17L3.83 17.77L5.56 15.65L4.87 13.97L2.14 13.69L2.14 10.31L4.87 10.03L5.56 8.35L3.83 6.23L6.23 3.83L8.35 5.56L10.03 4.87L10.31 2.14L13.69 2.14L13.97 4.87L15.65 5.56L17.77 3.83L20.17 6.23L18.44 8.35Z""/><circle cx=""12"" cy=""12"" r=""3.2""/></svg></button></header>
 <main id=""list""><p class=""empty"">Loading your projects...</p></main>
+<div id=""bubbles""></div>
 <div class=""sheet"" id=""sheet""><div class=""box"" id=""box""></div></div>
 <script>
 const $=s=>document.querySelector(s);
@@ -6441,10 +6451,96 @@ function draw(d){
 function runs(a){return a.kind==='run'||a.kind==='run-worker'}
 function busy(a){return a.changes&&(a.changes.files>0||a.changes.ahead>0)}
 function note(a){if(!a.changes)return'';const c=a.changes,t=[];if(c.files)t.push(c.files+(c.files==1?' file changed':' files changed'));if(c.ahead)t.push(c.ahead+' to push');return t.length?t.join(', '):'Nothing to commit'}
-function actionsOf(p,v){for(const g of DATA.groups)for(const x of g.projects)if(x.name===p)return x.actions.filter(a=>a.verb===v);return[]}
+function actionsOf(p,v){for(const g of DATA.groups)for(const x of g.projects)if(x.name===p)return x.actions.filter(a=>!v||a.verb===v);return[]}
 // Every sheet folds away with the panel's fold button
-function sheet(html){$('#box').innerHTML='<button class=""fold"" aria-label=""Close"" onclick=""hide();if(DATA)load()""><svg viewBox=""0 0 24 24"" fill=""none"" stroke=""currentColor"" stroke-width=""2.2"" stroke-linecap=""round"" stroke-linejoin=""round""><path d=""M5 9l7 7 7-7""/></svg></button>'+html;$('#sheet').classList.add('on')}
-function hide(){$('#sheet').classList.remove('on')}
+function sheet(html){leave();$('#box').innerHTML='<button class=""fold"" aria-label=""Close"" onclick=""hide();if(DATA)load()""><svg viewBox=""0 0 24 24"" fill=""none"" stroke=""currentColor"" stroke-width=""2.2"" stroke-linecap=""round"" stroke-linejoin=""round""><path d=""M5 9l7 7 7-7""/></svg></button>'+html;$('#sheet').classList.add('on')}
+function hide(){$('#sheet').classList.remove('on');leave()}
+// ---------- what is running: it goes on by itself, the sheet and the bubble only show it ----------
+const procs=[];let shown=null;
+const FACE={ok:'<path d=""M5 12.5l5 5L19 7""/>',bad:'<path d=""M12 5v9M12 18.5v.5""/>'};
+const face=k=>'<svg viewBox=""0 0 24 24"" fill=""none"" stroke=""currentColor"" stroke-width=""2.6"" stroke-linecap=""round"" stroke-linejoin=""round"">'+FACE[k]+'</svg>';
+// The thin bar for everything with a percentage. Without a number it only shows that something is going on.
+function bar(n){return '<div class=""bar'+(n==null?' some':'')+'"" role=""progressbar"" aria-label=""Progress""><i></i></div>'}
+function fill(el,p){if(!el||p.pct==null)return;el.classList.toggle('bad',!!p.done&&!p.ok);el.setAttribute('aria-valuenow',p.pct);el.firstChild.style.width=p.pct+'%'}
+function begin(p){procs.push(p);maximize(p);return p}
+function maximize(p){
+  sheet('<h3>'+esc(p.title)+'</h3><p class=""state"" id=""st""></p>'+(p.pct==null?'':bar(p.pct))+(p.log==null?'':'<pre class=""log"" id=""log""></pre>')+'<div class=""row""><button class=""primary"" id=""op"">Open</button><button id=""cl""></button></div>');
+  shown=p;
+  $('#cl').onclick=()=>{hide();load()};
+  $('#op').onclick=()=>{hide();p.open()};
+  update(p);
+}
+function update(p,change){
+  const ended=!p.done&&change&&change.done;
+  Object.assign(p,change);
+  if(shown===p){
+    const st=$('#st'),log=$('#log');
+    st.textContent=p.text;st.className='state'+(p.done?p.ok?' ok':' bad':'');
+    fill($('#box .bar'),p);
+    if(log&&log.textContent!==p.log){log.textContent=p.log;log.scrollTop=log.scrollHeight}
+    $('#cl').textContent=p.done?'Close':'Minimize';
+    $('#op').style.display=p.open?'':'none';
+  }
+  bubbles();
+  // The dots may have changed
+  if(ended&&shown!==p)load();
+}
+// The sheet goes away: what still runs becomes a bubble, and a result that was seen is gone
+function leave(){const p=shown;shown=null;if(p&&p.done)drop(p);bubbles()}
+function drop(p){
+  procs.splice(procs.indexOf(p),1);if(p.el)p.el.remove();
+  if(p.job)jobs(jobs().filter(j=>j.job!==p.job));
+  if(p.id&&window.LaunchWickApp&&LaunchWickApp.installSeen)LaunchWickApp.installSeen(p.id);
+}
+function bubbles(){
+  let n=0;
+  for(const p of procs){
+    if(!p.el){p.el=document.createElement('button');p.el.innerHTML='<em></em><span><b></b>'+bar(p.pct)+'</span>';p.el.onclick=()=>maximize(p);$('#bubbles').append(p.el)}
+    const look=p.done?face(p.ok?'ok':'bad'):p.pct<100?p.pct+'%':ICON(p.verb);
+    if(p.look!==look)p.el.querySelector('b').innerHTML=p.look=look;
+    p.el.className='bub'+(p.done?p.ok?' ok':' bad':'');
+    p.el.querySelector('em').textContent=p.title;
+    p.el.setAttribute('aria-label',p.title+'. '+p.text);
+    fill(p.el.querySelector('.bar'),p);
+    p.el.style.display=p===shown?'none':'';
+    if(p!==shown)n++;
+  }
+  // Room under the last project, so a bubble never stays on top of its buttons
+  $('#list').style.marginBottom=n?n*66+'px':'';
+}
+// Jobs on the PC are remembered, so closing the page does not lose them
+function jobs(list){
+  try{if(list)localStorage.setItem('lw-jobs',JSON.stringify(list));return list||JSON.parse(localStorage.getItem('lw-jobs'))||[]}catch(e){return list||[]}
+}
+async function watch(p){
+  while(!p.done){
+    try{
+      const r=await fetch('/api/job?id='+p.job,{cache:'no-store'});
+      if(r.status===404)update(p,{done:true,ok:false,text:'Your PC no longer has the result. LaunchWick was probably restarted.'});
+      else if(!r.ok)throw new Error();
+      else{const j=await r.json();update(p,{log:j.log,done:j.done,ok:j.ok,text:!j.done?'Running on your PC...':j.ok?'Done.':'Finished with errors, see the log.'})}
+    }catch(e){update(p,{text:'Waiting for your PC...'})}
+    if(!p.done)await new Promise(f=>setTimeout(f,1000));
+  }
+}
+// What was started before this page opened, or from the app's other window
+function restore(){
+  const known=jobs();
+  for(const p of procs.filter(p=>p.job&&p.done&&p!==shown&&!known.some(j=>j.job===p.job)))drop(p);
+  for(const j of known)if(!procs.some(p=>p.job===j.job)){const p={job:j.job,title:j.title,verb:j.verb,text:'Running on your PC...',log:''};procs.push(p);watch(p)}
+  for(const i of installs())if(!procs.some(p=>p.id===i.id)){const p={id:i.id,title:'Install '+i.name,verb:'Install',pct:0,text:''};procs.push(p);follow(p)}
+  bubbles();
+}
+// The app keeps its installs while the page is closed; an older app has no list
+function installs(){return window.LaunchWickApp&&LaunchWickApp.installs?JSON.parse(LaunchWickApp.installs()):[]}
+async function follow(p){
+  while(!p.done){
+    const i=installs().find(i=>i.id===p.id);
+    if(!i){drop(p);bubbles();return}
+    update(p,i.done?{done:true,ok:i.ok,text:i.text}:step(i.percent));
+    if(!p.done)await new Promise(f=>setTimeout(f,500));
+  }
+}
 $('#sheet').addEventListener('click',e=>{if(e.target.id==='sheet')hide()});
 function grow(t){t.style.height='auto';t.style.height=t.scrollHeight+'px'}
 $('#list').addEventListener('click',e=>{
@@ -6508,52 +6604,44 @@ function post(path,body){
   if(!window.LaunchWickApp)return fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body});
   return new Promise(done=>{const id=String(Date.now())+Math.random();waiting[id]=done;LaunchWickApp.post(id,path,body)});
 }
-// Starts the site on the PC and opens it here once it answers. Closing the sheet stops the waiting.
+// Starts the site on the PC and opens it here once it answers. Minimized, it waits for a tap instead.
 async function site(p,a){
-  sheet('<h3>Run '+esc(p)+'</h3><p class=""state"" id=""st"">Starting on your PC...</p><pre class=""log"" id=""log""></pre>');
-  const st=$('#st'),log=$('#log');
-  while(st.isConnected&&$('#sheet').classList.contains('on')){
+  const s=begin({title:'Run '+p,verb:'Run',text:'Starting on your PC...',log:''});
+  while(!s.done){
     try{
       const r=await post('/api/site',JSON.stringify({p,a}));
       if(!r.ok)throw new Error(await r.text());
-      const d=await r.json();
-      log.textContent=d.log;log.scrollTop=log.scrollHeight;
-      if(!st.isConnected||!$('#sheet').classList.contains('on'))return;
-      if(d.ready){hide();LaunchWickApp.site(p,d.port,false);return}
-      if(d.failed){st.textContent='It stopped. The last lines say why.';st.className='state bad';return}
-    }catch(e){st.textContent=e.message;st.className='state bad';return}
-    await new Promise(f=>setTimeout(f,1000));
+      const d=await r.json(),open=()=>LaunchWickApp.site(p,d.port,false);
+      if(d.ready&&shown===s){s.done=true;hide();open()}
+      else if(d.ready)update(s,{done:true,ok:true,log:d.log,text:'The site is ready.',open});
+      else if(d.failed)update(s,{done:true,ok:false,log:d.log,text:'It stopped. The last lines say why.'});
+      else update(s,{log:d.log});
+    }catch(e){update(s,{done:true,ok:false,text:e.message})}
+    if(!s.done)await new Promise(f=>setTimeout(f,1000));
   }
 }
 // Gets the app from the PC and hands it to Android, which asks first when it has to
 async function install(p,x){
-  sheet('<h3>Install '+esc(x.label)+'</h3><p class=""state"" id=""in"">Getting it from your PC...</p><div class=""row""><button id=""cl"">Close</button></div>');
-  $('#cl').onclick=hide;
-  const st=$('#in');
-  const r=await new Promise(done=>{const id=String(Date.now())+Math.random();waiting[id]=done;LaunchWickApp.install(id,'p='+encodeURIComponent(p)+'&a='+x.id,x.label)});
-  st.className='state '+(r.ok?'ok':'bad');st.textContent=await r.text();
+  const i=begin(Object.assign({id:String(Date.now())+Math.random(),title:'Install '+x.label,verb:'Install'},step(0)));
+  const r=await new Promise(done=>{waiting[i.id]=done;LaunchWickApp.install(i.id,'p='+encodeURIComponent(p)+'&a='+x.id,x.label)});
+  update(i,{done:true,ok:r.ok,text:await r.text()});
 }
-// The app calls this with how much has arrived, in percent
-function installStep(n){const st=$('#in');if(st)st.textContent=n<100?'Getting it from your PC, '+n+'%':'Installing...'}
+function step(n){return{pct:n,text:n<100?'Getting it from your PC, '+n+'%':'Installing...'}}
+// The app calls this with how much has arrived, in percent. It gets one app at a time.
+function installStep(n){const i=procs.find(p=>p.id&&!p.done&&p.pct<100);if(i)update(i,step(n))}
 async function run(p,a,title,extra){
-  sheet('<h3>'+esc(title)+'</h3><p class=""state"" id=""st"">Running on your PC...</p><pre class=""log"" id=""log""></pre><div class=""row""><button id=""cl"">Close</button></div>');
-  $('#cl').onclick=()=>{hide();load()};
+  const j=begin({title,verb:(actionsOf(p).find(x=>x.id===a)||{}).verb,text:'Running on your PC...',log:''});
   const r=await post('/api/run',JSON.stringify(Object.assign({p,a},extra)));
-  if(!r.ok){$('#st').className='state bad';$('#st').textContent=await r.text();return}
-  const id=(await r.json()).job;
-  const poll=async()=>{
-    const j=await (await fetch('/api/job?id='+id,{cache:'no-store'})).json();
-    const l=$('#log');if(!l)return;l.textContent=j.log;l.scrollTop=l.scrollHeight;
-    if(j.done){$('#st').className='state '+(j.ok?'ok':'bad');$('#st').textContent=j.ok?'Done.':'Finished with errors, see the log.';return}
-    setTimeout(poll,1000);
-  };
-  poll();
+  if(!r.ok){update(j,{done:true,ok:false,text:await r.text()});return}
+  j.job=(await r.json()).job;
+  jobs(jobs().concat({job:j.job,title,verb:j.verb}));
+  watch(j);
 }
-$('#reload').onclick=load;load();
+$('#reload').onclick=load;load();restore();
 $('#gear').onclick=settings;
 // Apps from before the settings still have the button
 if(window.LaunchWickApp&&LaunchWickApp.bubble&&!LaunchWickApp.settings){$('#bubble').style.display='';$('#bubble').onclick=()=>LaunchWickApp.bubble()}
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){paint();load()}});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){paint();load();restore()}});
 // Over another app the window is only as high as what it shows
 if(window.LaunchWickApp&&LaunchWickApp.floating&&LaunchWickApp.floating()){
   document.body.classList.add('fit');

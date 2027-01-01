@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- On the phone page, a build, commit, install or site that is running can be minimized into a bubble and opened again. It keeps running, and the bubble turns into a check mark or an exclamation mark with its name when it ends. Before, closing the window lost it.
+- What runs on the PC is still there after the page was closed and opened again.
+- An install shows a thin bar with its percentage, in the window and on the bubble.
+
 ## 0.3.22
 
 - A build of one app in a suite names the app and the suite, for example "Build HabitHell of VitaGrade", on the panel and the phone. Before, the phone said "Build VitaGrade" for each of them.
