@@ -173,8 +173,6 @@ namespace LaunchWick
 
         static readonly Dictionary<string, string> verbs = new Dictionary<string, string>
         {
-            { "Open", "\uE7FC" },         // game controller
-            { "Open app", "\uE8EA" },     // phone
             { "Open link", "\uE8A7" },    // open in a new window
             { "Discard", "\uE7A7" },      // undo
             { "Run", "\uE768" },          // play
@@ -188,6 +186,12 @@ namespace LaunchWick
             { "Install", "\uE896" },      // download
             { "Build", "\uE90F" },        // wrench
         };
+
+        // What Open shows: a game controller for games, a phone for Android apps, else code
+        public static string ForOpen(List<ActionItem> items)
+        {
+            return items.All(a => a.Builtin == "open") ? "\uE7FC" : items.All(a => a.Builtin == "studio") ? "\uE8EA" : "\uE943";
+        }
 
         public static string For(string verb) { string g; return verbs.TryGetValue(verb, out g) ? g : Script; }
     }
@@ -872,7 +876,7 @@ namespace LaunchWick
 
     static class Brand
     {
-        public const string Version = "0.3.20";
+        public const string Version = "0.3.21";
         public const string Author = "Antreas Kouloumis";
         public const string Site = "https://www.antreaskouloumis.com";
 
@@ -1294,6 +1298,7 @@ namespace LaunchWick
     class ActionItem
     {
         public string Verb, Label, Path, Builtin, Repo;
+        public string Tool; // the program that Open uses
         public List<ActionItem> Builds; // what "All builds" runs, in order
     }
 
@@ -1310,11 +1315,11 @@ namespace LaunchWick
 
         static readonly Dictionary<string, string> about = new Dictionary<string, string>
         {
-            { "Suites", "A folder of several repos: open, commit and discard each one, or all at once." },
-            { "Websites", "A site with a worker: open its link, run, commit, discard, publish, set access and unveil." },
+            { "Suites", "A folder of several repos: open each one in its editor, commit and discard them, or all at once." },
+            { "Websites", "A site with a worker: open its code or its link, run, commit, discard, publish, set access and unveil." },
             { "Games", "A Unity or Unreal project: open it in its engine, commit and discard. A Unity game builds its APK too." },
-            { "Apps", "An Android, .NET, iOS, Flutter or React Native app: open it in Android Studio, run, build, commit and discard." },
-            { "Web apps", "A Cloudflare worker: open its link, run and deploy." },
+            { "Apps", "An Android, .NET, iOS, Flutter or React Native app: open it in Android Studio or a code editor, run, build, commit and discard." },
+            { "Web apps", "A Cloudflare worker: open its code or its link, run and deploy." },
             { "Other", "Any git repo: commit and discard once it is linked to GitHub, and run if it has a dev script." },
         };
 
@@ -1434,8 +1439,7 @@ namespace LaunchWick
             List<string> repos = Repos(folder), linked = repos.Where(IsLinked).ToList();
             string worker = WorkerName(folder);
 
-            foreach (string g in Games(folder))
-                list.Add(new ActionItem { Verb = "Open", Label = System.IO.Path.GetFileName(g) + " (" + Engine(g) + ")", Builtin = "open", Repo = g });
+            list.AddRange(Opens(folder, repos));
             List<string> apks = Android.Newest(folder);
             foreach (string apk in apks)
                 list.Add(new ActionItem { Verb = "Install", Label = System.IO.Path.GetFileNameWithoutExtension(apk), Builtin = "install", Repo = apk });
@@ -1472,8 +1476,6 @@ namespace LaunchWick
             if (kind == "Apps")
             {
                 string type = AppType(folder);
-                string android = AndroidProject(folder);
-                if (android != null) list.Add(new ActionItem { Verb = "Open app", Label = project + " (Android Studio)", Builtin = "studio", Repo = android });
                 if (type == "Flutter") list.Add(new ActionItem { Verb = "Run", Label = project, Builtin = "flutter", Repo = folder });
                 else if (type == "React Native" && HasScript(folder, "start") && !HasDevScript(folder)) list.Add(new ActionItem { Verb = "Run", Label = project, Builtin = "npm-start", Repo = folder });
             }
@@ -1563,6 +1565,24 @@ namespace LaunchWick
             }
             catch { }
             return null;
+        }
+
+        // Every program a project opens in, found from its files: a game in its engine, an Android app in Android Studio,
+        // and a .NET app or a site in a code editor. An app made of an Android and a Windows part gets both.
+        static List<ActionItem> Opens(string folder, List<string> repos)
+        {
+            List<ActionItem> list = new List<ActionItem>();
+            Action<string, string, string, string> add = (app, tool, builtin, path) =>
+                list.Add(new ActionItem { Verb = "Open", Label = System.IO.Path.GetFileName(app) + " (" + tool + ")", Tool = tool, Builtin = builtin, Repo = path });
+            foreach (string g in Games(folder)) add(g, Engine(g), "open", g);
+            foreach (string app in new[] { folder }.Concat(repos).Distinct(StringComparer.OrdinalIgnoreCase).Where(a => !IsGame(a)))
+            {
+                string android = AndroidProject(app), net = DotNetProject(app);
+                if (android != null) add(app, "Android Studio", "studio", android);
+                if (net != null) add(app, CodeEditors.Name(CodeEditors.Find(false)), "code", net);
+                else if (HasDevScript(app) || WorkerName(app) != null) add(app, CodeEditors.Name(CodeEditors.Find(true)), "code-folder", app);
+            }
+            return list;
         }
 
         static bool IsGradle(string folder)
@@ -1972,9 +1992,7 @@ public static class LaunchWickBuild
         // That the project is open already is only printed.
         static string BuildUnity(string game)
         {
-            string version = Projects.UnityVersion(game), method = Projects.UnityBuild(game), editor = UnityEditors.Find(version);
-            // A project that no editor has opened yet has nothing to convert, so a newer Unity can build it
-            if (editor == null && !File.Exists(Path.Combine(game, "ProjectSettings", "ProjectSettings.asset"))) editor = UnityEditors.Newer(version);
+            string version = Projects.UnityVersion(game), method = Projects.UnityBuild(game), editor = UnityEditors.For(game);
             if (editor == null) return "echo Unity " + version + " is not installed. Add it in Unity Hub, with Android Build Support.\r\nexit /b 1";
             string used = Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(editor)));
             if (!UnityEditors.HasAndroid(editor)) return "echo Unity " + used + " has no Android Build Support. In Unity Hub, open Installs, click the gear of this version, then Add modules.\r\nexit /b 1";
@@ -2122,6 +2140,13 @@ public static class LaunchWickBuild
             return null;
         }
 
+        // The editor for a game: the version it asks for. A project that no editor has opened yet has nothing to convert, so a newer Unity will do.
+        public static string For(string game)
+        {
+            string version = Projects.UnityVersion(game), exe = Find(version);
+            return exe != null || File.Exists(Path.Combine(game, "ProjectSettings", "ProjectSettings.asset")) ? exe : Newer(version);
+        }
+
         public static bool HasAndroid(string exe) { return Directory.Exists(Path.Combine(Path.GetDirectoryName(exe), "Data", "PlaybackEngines", "AndroidPlayer")); }
 
         // The newest installed release that is newer than this version, has the same first number and can build for Android
@@ -2148,6 +2173,84 @@ public static class LaunchWickBuild
         {
             string exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Unity Hub", "Unity Hub.exe");
             return File.Exists(exe) ? exe : null;
+        }
+    }
+
+    static class CodeEditors
+    {
+        static readonly string programs = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+
+        // Where each editor is installed, with * for a folder that carries a version
+        static readonly string[] rider = { programs + "\\JetBrains\\*\\bin\\rider64.exe", local + "\\Programs\\*\\bin\\rider64.exe", local + "\\JetBrains\\Toolbox\\apps\\Rider\\*\\*\\bin\\rider64.exe" },
+            webStorm = { programs + "\\JetBrains\\*\\bin\\webstorm64.exe", local + "\\Programs\\*\\bin\\webstorm64.exe" },
+            studio = { programs + "\\Microsoft Visual Studio\\*\\*\\Common7\\IDE\\devenv.exe" },
+            code = { local + "\\Programs\\Microsoft VS Code\\Code.exe", programs + "\\Microsoft VS Code\\Code.exe" };
+
+        static readonly Dictionary<bool, string> found = new Dictionary<bool, string>();
+
+        // The first of these that is installed, or null. A site goes to an editor for sites first, a .NET app to one for C#.
+        // Kept, because the panel asks for every project, and looked up again once it is gone after an update.
+        public static string Find(bool site)
+        {
+            lock (found)
+            {
+                string exe;
+                if (found.TryGetValue(site, out exe) && File.Exists(exe)) return exe;
+                exe = (site ? new[] { code, webStorm, rider, studio } : new[] { rider, studio, code }).Select(Newest).FirstOrDefault(e => e != null);
+                if (exe != null) found[site] = exe;
+                return exe;
+            }
+        }
+
+        public static string Name(string exe)
+        {
+            switch (Path.GetFileName(exe ?? "").ToLowerInvariant())
+            {
+                case "rider64.exe": return "Rider";
+                case "webstorm64.exe": return "WebStorm";
+                case "devenv.exe": return "Visual Studio";
+                case "code.exe": return "VS Code";
+                default: return "code editor";
+            }
+        }
+
+        static string Newest(string[] places)
+        {
+            return places.SelectMany(p => Match(p.Split('\\'))).OrderByDescending(Version).FirstOrDefault();
+        }
+
+        static Version Version(string exe)
+        {
+            FileVersionInfo v = FileVersionInfo.GetVersionInfo(exe);
+            return new Version(v.FileMajorPart, v.FileMinorPart, v.FileBuildPart, v.FilePrivatePart);
+        }
+
+        static IEnumerable<string> Match(string[] parts)
+        {
+            IEnumerable<string> at = new[] { parts[0] + "\\" };
+            for (int i = 1; i < parts.Length - 1; i++)
+            {
+                string part = parts[i];
+                at = at.SelectMany(d => part == "*" ? Folders(d) : new[] { Path.Combine(d, part) }).ToList();
+            }
+            return at.Select(d => Path.Combine(d, parts[parts.Length - 1])).Where(File.Exists);
+        }
+
+        static string[] Folders(string folder)
+        {
+            try { return Directory.Exists(folder) ? Directory.GetDirectories(folder) : new string[0]; }
+            catch (IOException) { return new string[0]; }
+            catch (UnauthorizedAccessException) { return new string[0]; }
+        }
+
+        // VS Code works with folders. The others open the solution next to a project when there is one, so its other projects come along.
+        public static string Target(string exe, string path)
+        {
+            if (Directory.Exists(path)) return path;
+            string folder = Path.GetDirectoryName(path);
+            if (Name(exe) == "VS Code") return folder;
+            string[] solutions = Directory.GetFiles(folder, "*.sln").Concat(Directory.GetFiles(folder, "*.slnx")).ToArray();
+            return solutions.Length == 1 ? solutions[0] : path;
         }
     }
 
@@ -3172,8 +3275,6 @@ public static class LaunchWickBuild
 
         static readonly Dictionary<string, string> verbTip = new Dictionary<string, string>
         {
-            { "Open", "Open {0} in its engine" },
-            { "Open app", "Open {0} in Android Studio" },
             { "Discard", "Discard uncommitted changes in {0}" },
             { "Run", "Run {0} locally" },
             { "Build", "Build {0}" },
@@ -3620,8 +3721,8 @@ public static class LaunchWickBuild
                 if (items.Count == 1)
                 {
                     string tip;
-                    b = UI.IconButton(Glyph.For(verb), verb == "Open link" ? "Open " + items[0].Repo
-                        : verb == "Open" ? "Open " + project + " in " + Projects.Engine(items[0].Repo)
+                    b = UI.IconButton(verb == "Open" && items[0].Tool != null ? Glyph.ForOpen(items) : Glyph.For(verb), verb == "Open link" ? "Open " + items[0].Repo
+                        : verb == "Open" && items[0].Tool != null ? "Open " + project + " in " + items[0].Tool
                         : verbTip.TryGetValue(verb, out tip) ? string.Format(tip, project)
                         // A bat named after its project, like "Portfolio Admin", is one of its tools
                         : verb.StartsWith(project + " ", StringComparison.OrdinalIgnoreCase) ? "Open " + verb : Projects.Named(verb, project));
@@ -3631,10 +3732,10 @@ public static class LaunchWickBuild
                 else
                 {
                     // Several actions with one verb: the icon opens a list, single repos first and "all" last
-                    b = UI.IconButton(Glyph.For(verb) + Glyph.Caret, verb == "Commit" ? "Commit and push one " + project + " repo, or all of them"
+                    b = UI.IconButton((verb == "Open" ? Glyph.ForOpen(items) : Glyph.For(verb)) + Glyph.Caret, verb == "Commit" ? "Commit and push one " + project + " repo, or all of them"
                         : verb == "Discard" ? "Discard changes in one " + project + " repo, or all of them"
                         : verb == "Build" ? "Build one " + project + " app, or all of them"
-                        : verb == "Open" ? "Open one of the " + project + " projects in its engine" : verb + ", choose one");
+                        : verb == "Open" ? "Open one of the " + project + " projects in its editor" : verb + ", choose one");
                     b.Width = Look.S(42);
                     ContextMenuStrip drop = UI.Menu();
                     List<ActionItem> single = items.Where(a => !a.Label.StartsWith("All ")).OrderBy(a => a.Label).ToList();
@@ -3939,6 +4040,10 @@ public static class LaunchWickBuild
                     case "studio":
                         OpenAndroidStudio(a.Repo);
                         break;
+                    case "code":
+                    case "code-folder":
+                        OpenCode(a.Repo, a.Builtin == "code-folder");
+                        break;
                     case "flutter":
                         Scripts.Open(project, "cd /d \"" + a.Repo + "\"\r\ncall flutter run");
                         break;
@@ -4019,7 +4124,7 @@ public static class LaunchWickBuild
                 return;
             }
             string version = Projects.UnityVersion(game);
-            string editor = UnityEditors.Find(version);
+            string editor = UnityEditors.For(game);
             if (editor != null)
             {
                 Process.Start(new ProcessStartInfo(editor, "-projectPath \"" + game + "\"") { UseShellExecute = false });
@@ -4112,6 +4217,13 @@ public static class LaunchWickBuild
             }
             catch (WebException e) { return e.Response != null; }
             catch { return false; }
+        }
+
+        void OpenCode(string path, bool site)
+        {
+            string editor = CodeEditors.Find(site);
+            if (editor == null) { UI.Say(this, "No code editor was found. Install Rider, Visual Studio or VS Code, then try again."); return; }
+            Process.Start(new ProcessStartInfo(editor, "\"" + CodeEditors.Target(editor, path) + "\"") { UseShellExecute = false });
         }
 
         // Android Studio from its usual install places, the JetBrains Toolbox included

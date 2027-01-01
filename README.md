@@ -2,7 +2,7 @@
 
 # LaunchWick
 
-A small panel that stays on top of your windows and ships every project in one folder. Open a game in Unity or Unreal, commit, discard, publish a site or deploy a worker, each in one click.
+A small panel that stays on top of your windows and ships every project in one folder. Open a project in Unity, Unreal, Android Studio or your code editor, commit, discard, publish a site or deploy a worker, each in one click.
 
 **Every project, one spark from launch.** Part of [OpusGrade](https://github.com/AntreasKouloumis/OpusGrade).
 
@@ -21,10 +21,10 @@ Point LaunchWick at the folder that holds your projects. Every folder inside it 
 | Kind | What LaunchWick looks for | Buttons |
 |---|---|---|
 | Suites | a folder with two or more git repos | Open, Run, Build, Commit and Discard for each repo, or all of them at once |
-| Websites | a git repo with a Cloudflare `wrangler` config | Open link, Run, Commit, Discard, Publish, Access, Unveil |
+| Websites | a git repo with a Cloudflare `wrangler` config | Open, Open link, Run, Commit, Discard, Publish, Access, Unveil |
 | Games | a Unity or Unreal project | Open in its engine, Build for Unity games, Commit, Discard |
-| Apps | an Android, .NET, iOS, Flutter or React Native project | Open in Android Studio, Run, Build, Commit, Discard |
-| Web apps | a Cloudflare worker that is not a git repo | Open link, Run, Deploy |
+| Apps | an Android, .NET, iOS, Flutter or React Native project | Open, Run, Build, Commit, Discard |
+| Web apps | a Cloudflare worker that is not a git repo | Open, Open link, Run, Deploy |
 | Other | any other git repo | Commit, Discard, and Run when it has a dev script |
 
 A button only shows when the folder supports it. Run needs a built exe or an `index.html` for an app, a `dev` script in `package.json` for a site, or a `wrangler` config for a web app; Publish needs `develop` and `main` branches. Commit, Discard and Publish need a repo with an `origin`, such as one on GitHub.
@@ -34,8 +34,7 @@ A button only shows when the folder supports it. Run needs a built exe or an `in
 | Button | What it does |
 |---|---|
 | Open link | Opens the live site in your browser. The address comes from Astro's `site` setting, a `homepage` in `package.json`, or the worker's route or custom domain. |
-| Open app | Opens an Android project in Android Studio; for an app with its Android project in an `android` folder, like Flutter and React Native, that folder. iOS projects need Xcode on a Mac, so they get Commit and Discard only. |
-| Open | Opens a Unity project in the editor version it asks for, found where Unity Hub installs editors. If that version is missing, Unity Hub opens. Unreal projects open through Windows, which picks the right engine. |
+| Open | Opens each project in the program it is made for, found from its files. Unity: the editor version it asks for, or Unity Hub if that version is missing. Unreal: the engine Windows picks. Android, Flutter and React Native: Android Studio. .NET: Rider, else Visual Studio, else VS Code. Sites and web apps: VS Code, else WebStorm, Rider or Visual Studio. A project with several apps, or with an Android and a Windows part, shows a list to choose from. iOS projects need Xcode on a Mac, so they get Commit and Discard only. |
 | Commit | Asks for a message, then commits everything and pushes, in a console you can watch. Leave the message empty to push only. |
 | Discard | Lists every uncommitted change, then puts the repo back to its last commit. New files are only deleted when you tick the box. |
 | Run | Apps, on their own or in a suite: starts the exe that a build put in the app's folder, or opens its `index.html` while there is none. Sites: `npm install`, then `npm run dev`. A web app without a `dev` script runs with `wrangler dev` on this PC only, without its access code. |

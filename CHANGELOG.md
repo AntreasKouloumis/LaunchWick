@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.21
+
+- **Open** picks the program by itself, for every project and each repo of a suite: Unity, Unreal, Android Studio, or a code editor (Rider, Visual Studio or VS Code). A project with one app opens at once; with several, Open lists them. Before, a suite had Open for games only.
+- **Open app** is now part of **Open**.
+- A game that no Unity has opened yet opens in a newer installed version when the one it asks for is missing, as Build does.
+
 ## 0.3.20
 
 - **Build** shows for every Unity game. A game without a build method of its own gets one from LaunchWick, which is in the project only while Unity runs. Before, such a game had no Build button.
